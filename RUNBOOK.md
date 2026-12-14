@@ -24,6 +24,29 @@ PORT=8000
 DEEPSEEK_API_KEY=sk-...    # fallback model if the order has no model gateway
 ```
 
+## GitHub App (once, before the Halden run)
+
+The harness creates each product's repository, issues and commits under its own
+identity. A GitHub App cannot create repositories in a personal account, so it
+lives in a free organization.
+
+1. Create a free organization: https://github.com/account/organizations/new?plan=free
+   (e.g. `mosisa-harness-products`).
+2. In the org: Settings → Developer settings → GitHub Apps → **New GitHub App**.
+   Name e.g. `mosisa-delivery-harness`; Homepage URL = this repo; **untick Webhook "Active"**.
+   Repository permissions: **Administration: Read and write**, **Contents: Read and write**,
+   **Issues: Read and write** (Metadata: Read is automatic). Install only on this account. Create.
+3. Note the **App ID**. Click **Generate a private key**; a `.pem` downloads. Move it outside
+   the repo, e.g. `C:\Users\<you>\secrets\harness-app.pem`.
+4. **Install App** (left menu) → install on the organization → **All repositories**.
+5. In `.env`:
+   ```
+   HARNESS_GH_APP_ID=123456
+   HARNESS_GH_APP_KEY_FILE=C:\Users\<you>\secrets\harness-app.pem
+   HARNESS_GH_ORG=mosisa-harness-products
+   ```
+6. Check: `python scripts\check_github_app.py` should print `OK: installation token minted`.
+
 ## 1. Start the harness (window 1)
 
 ```powershell
