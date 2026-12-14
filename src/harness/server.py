@@ -1,0 +1,190 @@
+"""The front door: an MCP server implementing Factory contract v1.
+
+Transport: MCP streamable HTTP at POST /mcp, stateless, JSON responses.
+Every request passes through `SimHoursAuth` (Bearer + HMAC) before MCP sees it.
+
+Tools: describe, submit_order, order_status, deliver.
+"""
+from __future__ import annotations
+
+import json
+import logging
+import os
+from pathlib import Path
+from typing import Any
+
+from mcp.server.fastmcp import FastMCP
+from mcp.server.transport_security import TransportSecuritySettings
+
+from . import __version__
+from .auth import verify
+from .deploy import Deployer
+from .orders import OrderPipeline
+from .records import Records
+from .store import Store
+from .traffic import TrafficChannel
+
+log = logging.getLogger("harness")
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+class Settings:
+    def __init__(self) -> None:
+        self.secret = os.environ.get("HARNESS_SECRET", "")
+        self.workdir = Path(os.environ.get("SIMHOURS_WORKDIR") or os.environ.get("HARNESS_WORKDIR")
+                            or ROOT / ".work").resolve()
+        self.records_dir = Path(os.environ.get("HARNESS_RECORDS_DIR") or ROOT).resolve()
+        self.repo_url = os.environ.get("HARNESS_REPO_URL", "")
+        self.name = os.environ.get("HARNESS_NAME", "verified-delivery-harness")
+        self.deadline_s = float(os.environ.get("HARNESS_DELIVER_DEADLINE_S", "60"))
+        self.template_dir = ROOT / "templates" / "generic_app"
+
+
+# Tools a call may use before the registration secret is configured. Sim Hours checks
+# that describe answers at registration time, before it shows us the secret.
+BOOTSTRAP_METHODS = {"initialize", "notifications/initialized", "tools/list", "ping"}
+BOOTSTRAP_TOOLS = {"describe"}
+
+
+def _bootstrap_allowed(body: bytes) -> bool:
+    try:
+        msg = json.loads(body or b"{}")
+    except json.JSONDecodeError:
+        return False
+    msgs = msg if isinstance(msg, list) else [msg]
+    for m in msgs:
+        method = m.get("method") if isinstance(m, dict) else None
+        if method in BOOTSTRAP_METHODS:
+            continue
+        if method == "tools/call" and (m.get("params") or {}).get("name") in BOOTSTRAP_TOOLS:
+            continue
+        return False
+    return True
+
+
+class SimHoursAuth:
+    """Pure ASGI middleware: read the raw body, verify headers, then replay the body downstream."""
+
+    def __init__(self, app, settings: Settings):
+        self.app, self.settings = app, settings
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            return await self.app(scope, receive, send)
+        if scope["path"] in ("/healthz", "/"):
+            return await _health(send, self.settings)
+
+        chunks, more = [], True
+        while more:
+            msg = await receive()
+            chunks.append(msg.get("body", b""))
+            more = msg.get("more_body", False)
+        body = b"".join(chunks)
+        headers = {k.decode().lower(): v.decode() for k, v in scope["headers"]}
+
+        if self.settings.secret:
+            v = verify(self.settings.secret, headers.get("authorization"),
+                       headers.get("x-simhours-signature"), body)
+            if not v.ok:
+                log.warning("rejected call: %s", v.reason)
+                return await _json(send, 401, {"error": "unauthorized", "reason": v.reason})
+        elif not _bootstrap_allowed(body):
+            return await _json(send, 401, {"error": "unauthorized",
+                                           "reason": "HARNESS_SECRET not set; only describe is served"})
+
+        sent = False
+
+        async def replay():
+            nonlocal sent
+            if not sent:
+                sent = True
+                return {"type": "http.request", "body": body, "more_body": False}
+            return await receive()
+
+        return await self.app(scope, replay, send)
+
+
+async def _json(send, status: int, obj: dict[str, Any]) -> None:
+    data = json.dumps(obj).encode()
+    await send({"type": "http.response.start", "status": status,
+                "headers": [(b"content-type", b"application/json"), (b"content-length", str(len(data)).encode())]})
+    await send({"type": "http.response.body", "body": data})
+
+
+async def _health(send, settings: Settings) -> None:
+    await _json(send, 200, {"ok": True, "name": settings.name, "version": __version__,
+                            "secret_configured": bool(settings.secret)})
+
+
+def build_app(settings: Settings | None = None):
+    settings = settings or Settings()
+    settings.workdir.mkdir(parents=True, exist_ok=True)
+    store = Store(settings.workdir / "harness.db")
+    deployer = Deployer(settings.workdir)
+    records = Records(settings.records_dir)
+    traffic = TrafficChannel(
+        store, deployer, deadline_s=settings.deadline_s,
+        on_answer=lambda res, args, run_id: records.delivery(run_id=run_id, entry={
+            **res, "product_id": args.get("product_id"), "kind": args.get("kind"),
+            "virtual_now": args.get("virtual_now")}))
+    pipeline = OrderPipeline(store, deployer, traffic, records, settings.workdir, settings.template_dir)
+
+    mcp = FastMCP(
+        settings.name,
+        stateless_http=True,
+        json_response=True,
+        streamable_http_path="/mcp",
+        # Host-header checks would refuse calls arriving through a tunnel; HMAC already authenticates.
+        transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=False),
+    )
+
+    @mcp.tool(description="Factory contract v1: who this harness is and what it can route to.")
+    def describe() -> dict[str, Any]:
+        return {
+            "contract_version": "1",
+            "name": settings.name,
+            "version": __version__,
+            "repo_url": settings.repo_url,
+            "harnesses": ["template"],
+            "models": [],
+        }
+
+    @mcp.tool(description="Factory contract v1: accept a new_product or change order; work continues in the background.")
+    async def submit_order(order_id: str, kind: str, run_id: str | None = None, product_id: str | None = None,
+                           client_name: str | None = None, request_text: str | None = None,
+                           world: dict[str, Any] | None = None, virtual_now: str | None = None,
+                           model_gateway: dict[str, Any] | None = None) -> dict[str, Any]:
+        order = {"order_id": order_id, "run_id": run_id, "kind": kind, "product_id": product_id,
+                 "client_name": client_name, "request_text": request_text, "world": world,
+                 "virtual_now": virtual_now, "model_gateway": model_gateway}
+        return pipeline.accept(order)
+
+    @mcp.tool(description="Factory contract v1: state of an order.")
+    def order_status(order_id: str) -> dict[str, Any]:
+        return pipeline.status(order_id)
+
+    @mcp.tool(description="Factory contract v1: pass one live request or event to the product's live version.")
+    async def deliver(product_id: str, request_id: str, kind: str, virtual_now: str | None = None,
+                      payload: dict[str, Any] | list | str | None = None) -> dict[str, Any]:
+        args = {"product_id": product_id, "request_id": request_id, "kind": kind,
+                "virtual_now": virtual_now, "payload": payload}
+        prod = store.get_product(product_id)
+        run_id = prod["run_id"] if prod else None
+        return await traffic.deliver(args, run_id=run_id)
+
+    app = SimHoursAuth(mcp.streamable_http_app(), settings)
+    app.state = {"store": store, "deployer": deployer, "traffic": traffic, "pipeline": pipeline}
+    return app
+
+
+def main() -> None:
+    import uvicorn
+
+    logging.basicConfig(level=os.environ.get("LOG_LEVEL", "INFO"))
+    port = int(os.environ.get("PORT", "8000"))
+    uvicorn.run(build_app(), host="0.0.0.0", port=port, log_level="info")
+
+
+if __name__ == "__main__":
+    main()
