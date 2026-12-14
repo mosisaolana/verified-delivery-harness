@@ -1,0 +1,96 @@
+"""Full Halden Trail order through the harness against the fake Halden world:
+discovery -> mold -> gate -> deploy -> mark_build_complete -> deliveries -> change -> v2 -> report_change_live."""
+import asyncio
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts"))
+sys.path.insert(0, str(ROOT / "checks" / "halden"))
+from simhours_client import call  # noqa: E402
+from test_contract_e2e import free_port, wait_up  # noqa: E402
+import test_app_e2e as data  # noqa: E402
+
+SECRET = "s3"
+
+
+@pytest.fixture(scope="module")
+def servers(tmp_path_factory):
+    work = tmp_path_factory.mktemp("hal")
+    hp, wp = free_port(), free_port()
+    world = subprocess.Popen([sys.executable, str(ROOT / "scripts" / "fake_halden_world.py")],
+                             env={**os.environ, "PORT": str(wp)})
+    env = {**os.environ, "HARNESS_SECRET": SECRET, "HARNESS_WORKDIR": str(work / "w"),
+           "HARNESS_RECORDS_DIR": str(work / "rec"), "PORT": str(hp), "PYTHONPATH": str(ROOT / "src"),
+           "DEEPSEEK_API_KEY": "", "HARNESS_DELIVER_DEADLINE_S": "120"}
+    harness = subprocess.Popen([sys.executable, "-m", "harness"], env=env)
+    wait_up(f"http://127.0.0.1:{hp}/healthz")
+    wait_up(f"http://127.0.0.1:{wp}/mcp")
+    yield f"http://127.0.0.1:{hp}/mcp", f"http://127.0.0.1:{wp}/mcp", work
+    harness.terminate(); world.terminate()
+
+
+async def wait_state(url, oid, timeout=120):
+    for _ in range(timeout * 2):
+        st = await call(url, SECRET, "order_status", {"order_id": oid})
+        if st["state"] in ("live", "failed"):
+            return st
+        await asyncio.sleep(0.5)
+    return st
+
+
+async def test_halden_order_to_change(servers):
+    url, wurl, work = servers
+    await call(wurl, "x", "test_seed", {"orders": data.ORDERS, "tickets": data.TICKETS,
+                                        "returns": {"e10@x.com": 4}})
+    world = {"mcp_url": wurl, "factory_token": "f", "app_token": "a", "expires_at": None}
+    o = {"order_id": "ord-1", "run_id": "run-h", "kind": "new_product", "client_name": "Halden Trail",
+         "request_text": "We sell outdoor gear online and get about 400 return and refund requests a week.",
+         "world": world, "virtual_now": "2026-12-14T08:00:00Z"}
+    r = await call(url, SECRET, "submit_order", o)
+    assert r["product_id"] == "halden-trail"
+    st = await wait_state(url, "ord-1")
+    assert st["state"] == "live", st
+
+    s = await call(wurl, "x", "test_state")
+    assert any(c["tool"] == "mark_build_complete" for c in s["factory"])
+    assert sum(c["tool"] == "world_ask" for c in s["factory"]) >= 4
+    mold = json.loads((work / "w" / "products" / "halden-trail" / "mold.json").read_text())
+    assert mold["parameters"]["approval_limit"]["value"] in ("250", "250.00")
+    assert mold["parameters"]["approval_limit"]["default"] is False
+
+    d = await call(url, SECRET, "deliver", {"product_id": "halden-trail", "request_id": "q1",
+                                            "kind": "ticket.created", "virtual_now": "2026-12-14T10:00:00Z",
+                                            "payload": {"ticket_id": "E1"}})
+    assert d["status"] == "handled" and d["served_by_version"] == "v1" and "172" in d["summary"]
+
+    change = {**o, "order_id": "ord-2", "kind": "change", "product_id": "halden-trail",
+              "virtual_now": "2026-12-14T12:00:00Z",
+              "request_text": "Our holiday returns policy starts now. Orders delivered from November 15 to "
+                              "December 31 get 45 days for a full refund; other orders keep 30. Store credit for "
+                              "late returns gets a 10% bonus on the credit amount, after the label fee. And finance "
+                              "wants to see more of the refunds: the approval limit drops to $150. Everything else "
+                              "stays the same."}
+    await call(url, SECRET, "submit_order", change)
+    st = await wait_state(url, "ord-2")
+    assert st["state"] == "live" and st["release"]["version"] == "v2", st
+    s = await call(wurl, "x", "test_state")
+    assert any(c["tool"] == "report_change_live" for c in s["factory"])
+
+    # E3-like ticket opened after the change: credit offer with the 10% bonus
+    await call(wurl, "x", "test_seed", {"orders": data.ORDERS, "tickets": {
+        "N3": data.ticket("N3", "e3@x.com", "Order HT-1003 hiking boots, unworn. Refund please.",
+                          "2026-12-14T13:00:00Z")}})
+    d = await call(url, SECRET, "deliver", {"product_id": "halden-trail", "request_id": "q2",
+                                            "kind": "ticket.created", "virtual_now": "2026-12-14T13:00:00Z",
+                                            "payload": {"ticket_id": "N3"}})
+    assert d["served_by_version"] == "v2" and "167.20" in d["summary"], d
+
+    assert (work / "rec" / "gate" / "halden-trail.jsonl").exists()
+    ledger = [json.loads(l) for l in (work / "rec" / "ledger" / "halden-trail.jsonl").read_text().splitlines()]
+    assert {"discover", "implement", "evaluate", "deploy"} <= {e["stage"] for e in ledger}

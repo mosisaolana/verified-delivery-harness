@@ -1,0 +1,16 @@
+{
+  "name": "Halden Trail returns policy",
+  "currency": "USD",
+  "refund_window_days": 30,
+  "late_until_day": 60,
+  "defect_cover_days": 365,
+  "label_fee": "8.00",
+  "incomplete_deduction_pct": 15,
+  "approval_limit": "250.00",
+  "approval_channel": "#refund-approvals",
+  "max_returns_90d": 3,
+  "credit_bonus_pct": 0,
+  "holiday": null,
+  "signature": "Halden Trail Support",
+  "periods": []
+}

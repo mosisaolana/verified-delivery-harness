@@ -1,0 +1,94 @@
+# Runbook: interim run (Halden Trail)
+
+Windows PowerShell, from the repo folder. Times are Addis Ababa (UTC+3).
+Interim deadline: **Wednesday 16 Dec, 23:00**.
+
+## 0. Update and check (5 min)
+
+```powershell
+cd $HOME\github\verified-delivery-harness
+git pull
+.venv\Scripts\Activate.ps1
+pip install -r requirements-dev.txt
+$env:PYTHONPATH="src"
+python -m pytest -q            # harness tests (expect all passed)
+python -m pytest -q checks\halden   # examiner checks on the refund desk (expect all passed)
+```
+
+`.env` must hold (never commit it, never paste it in chat):
+
+```
+HARNESS_SECRET=            # from Sim Hours registration (step 3)
+HARNESS_REPO_URL=https://github.com/mosisaolana/verified-delivery-harness
+PORT=8000
+DEEPSEEK_API_KEY=sk-...    # fallback model if the order has no model gateway
+```
+
+## 1. Start the harness (window 1)
+
+```powershell
+$env:PYTHONPATH="src"; python -m harness
+```
+
+Leave it running. Every log line about orders and deliveries appears here.
+
+## 2. Start the tunnel (window 2)
+
+```powershell
+ngrok http --url=proven-taps-acting.ngrok-free.dev 8000
+```
+
+Check: https://proven-taps-acting.ngrok-free.dev/healthz shows `"ok": true`.
+
+## 3. Register (once)
+
+Sim Hours → My agents → new **Harness (Factory contract v1)**, URL
+`https://proven-taps-acting.ngrok-free.dev/mcp`. Sim Hours calls `describe`
+(served even before the secret is set). Copy the secret it shows **once** into
+`.env` as `HARNESS_SECRET=...`, then restart window 1 (Ctrl+C, step 1 again).
+`/healthz` should now show `"secret_configured": true`.
+
+## 4. Contract check
+
+Run the contract check scenario in Sim Hours. It can be run as often as you
+like. If something fails, copy the error lines from window 1 (not the secret).
+
+## 5. Halden Trail run
+
+Start the Halden Trail scenario. What you should see in window 1:
+
+1. `submit_order` → order goes discovering → building → testing (the gate runs
+   the examiner checks twice, ~15 s) → deploying → live, and the harness calls
+   `mark_build_complete`.
+2. The shift: `deliver` calls, each answered handled / deferred.
+3. The change order: v2 is built, gated, started beside v1, traffic switches,
+   v1 drains, the harness calls `report_change_live`.
+
+You can watch an order from another window:
+
+```powershell
+python scripts\simhours_client.py --url http://localhost:8000/mcp --secret <secret> call order_status '{\"order_id\": \"<id>\"}'
+```
+
+Up to 3 runs; mark the best one in Sim Hours.
+
+## 6. After the run: keep the records
+
+The run writes `ledger/`, `conversations/`, `deliveries/`, `gate/` and
+`releases.jsonl` into the repo folder. Commit and push them:
+
+```powershell
+git add ledger conversations deliveries gate releases.jsonl
+git commit -m "Records: Halden Trail run <run id>"
+git push
+```
+
+## If something goes wrong
+
+| Symptom | Fix |
+|---|---|
+| 401 in window 1 | Secret in `.env` differs from Sim Hours, or the PC clock is off by > 5 min (sync Windows time) |
+| Order stuck in `testing` then `failed` | The gate refused the build; the reason is in `gate/<product>.jsonl` |
+| Deliveries `rejected: no live version` | Order failed before going live; check `order_status` note |
+| ngrok URL down | Restart window 2; the static URL stays the same |
+| Restarted the harness mid-shift | Live versions are not restarted automatically yet (known gap); do not restart during a shift |

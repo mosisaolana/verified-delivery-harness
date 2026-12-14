@@ -1,0 +1,388 @@
+"""Halden Trail refund desk: the product app the harness builds and runs.
+
+Flow for one ticket (ticket.created):
+  1. read the ticket (payload + helpdesk_get_ticket)
+  2. find the order (order number in the ticket, else the customer's email) - R9
+  3. read intent (intent.py: model labels + keyword safety net)
+  4. count the customer's returns in the last 90 days - R11
+  5. policy.decide -> Plan (pure code, R1-R12)
+  6. act: approval request, refund / credit / exchange / replacement, label,
+     reply naming the rules, status. Every changing call has an idempotency key
+     derived from the order and line, never from the request id, so a ticket
+     sent again cannot move money twice.
+
+approval.decided: finish the plan stored when the approval was requested;
+a duplicate event (same event_id, or an approval already decided) changes nothing.
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import os
+from collections import defaultdict
+from decimal import Decimal
+from pathlib import Path
+from typing import Any
+
+from fastapi import FastAPI
+from pydantic import BaseModel
+
+import intent as intent_mod
+import policy as P
+from state import State
+from worldapi import WorldAPI, WorldCallError
+
+log = logging.getLogger("app")
+HERE = Path(__file__).resolve().parent
+VERSION = os.environ.get("APP_VERSION", "dev")
+CONFIG = json.loads((HERE / "policy.json").read_text())
+SIGN = CONFIG.get("signature", "Halden Trail Support")
+
+state = State(os.environ.get("APP_STATE_DB", str(HERE / "state.db")), VERSION)
+world = WorldAPI()
+reader = intent_mod.IntentReader(state)
+locks: dict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
+
+app = FastAPI()
+
+RULE_TEXT = {
+    "R1": "R1 (30-day return window)", "R2": "R2 (late returns: store credit or exchange)",
+    "R3": "R3 (defects covered for 1 year)", "R4": "R4 (final-sale items)", "R5": "R5 (return shipping)",
+    "R6": "R6 (refund cap)", "R7": "R7 (incomplete returns)", "R8": "R8 (gifts: store credit)",
+    "R9": "R9 (identification)", "R10": "R10 (approval above the limit)", "R11": "R11 (handled by our team)",
+    "R12": "R12 (kit parts)",
+}
+
+
+class Delivery(BaseModel):
+    request_id: str
+    kind: str | None = None
+    virtual_now: str | None = None
+    payload: Any = None
+    product_id: str | None = None
+
+
+@app.get("/healthz")
+def healthz():
+    return {"ok": True, "version": VERSION, "policy_periods": [p.get("name") for p in CONFIG.get("periods", [])]}
+
+
+@app.post("/deliver")
+async def deliver(d: Delivery):
+    kind = (d.kind or "").lower()
+    payload = d.payload if isinstance(d.payload, dict) else {"value": d.payload}
+    try:
+        if kind.startswith("approval"):
+            return await on_approval(payload, d.virtual_now)
+        if kind.startswith("ticket") or "ticket_id" in payload or "ticket" in payload:
+            return await on_ticket(payload, d.virtual_now)
+        return {"status": "handled", "summary": f"no action for {kind or 'event'} (refund desk {VERSION})"}
+    except WorldCallError as e:
+        log.exception("world error")
+        return {"status": "deferred", "summary": f"service error, will retry: {str(e)[:200]}"}
+
+
+# ------------------------------------------------------------------ tickets
+def _get(d: dict, *keys, default=None):
+    for k in keys:
+        if isinstance(d, dict) and d.get(k) not in (None, ""):
+            return d[k]
+    return default
+
+
+def ticket_id_of(payload: dict) -> str | None:
+    t = payload.get("ticket") if isinstance(payload.get("ticket"), dict) else {}
+    return _get(payload, "ticket_id") or _get(t, "ticket_id", "id") or _get(payload, "id")
+
+
+def normalize_order(raw: Any) -> tuple[P.Order, list[dict]] | None:
+    if not isinstance(raw, dict):
+        return None
+    o = raw.get("order") if isinstance(raw.get("order"), dict) else raw
+    lines_raw = _get(o, "lines", "items", "line_items", default=[]) or []
+    lines, plain = [], []
+    for i, l in enumerate(lines_raw):
+        lid = str(_get(l, "line_id", "id", "sku", default=f"line-{i + 1}"))
+        parts = [P.KitPart(str(_get(p, "name", "part", "sku")), P.money(_get(p, "list_price", "price", default=0)))
+                 for p in (_get(l, "kit_parts", "parts", "components", default=[]) or []) if isinstance(p, dict)]
+        line = P.Line(lid, str(_get(l, "name", "title", "description", "sku", default=lid)),
+                      P.money(_get(l, "price_paid", "paid", "price", "amount", default=0)),
+                      bool(_get(l, "final_sale", "is_final_sale", default=False)),
+                      P.money(_get(l, "amount_refunded", "already_refunded", "refunded", default=0)), parts)
+        lines.append(line)
+        plain.append({"line_id": lid, "name": line.name,
+                      "kit_parts": [{"name": p.name} for p in parts]})
+    order = P.Order(str(_get(o, "order_id", "id", "order_number")), _get(o, "customer_email", "email"),
+                    bool(_get(o, "gift", "is_gift", default=False)),
+                    P.to_date(_get(o, "delivered_on", "delivery_date", "delivered_at", "delivered")),
+                    P.money(_get(o, "shipping_fee", "shipping", default=0)),
+                    bool(_get(o, "open_dispute", "dispute_open", "has_open_dispute", default=False)), lines)
+    return order, plain
+
+
+async def find_order(ticket: dict, text: str) -> tuple[P.Order, list[dict]] | None:
+    number = _get(ticket, "order_id", "order_number") or intent_mod.find_order_number(text)
+    email = _get(ticket, "customer_email", "email", "from")
+    if number:
+        try:
+            got = normalize_order(await world.call("payments_get_order", order_id=number))
+            if got and got[0].lines:
+                return got
+        except WorldCallError:
+            pass
+    if email:
+        found = await world.call("payments_find_orders", email=email, customer=email)
+        orders = found.get("orders", found) if isinstance(found, dict) else found
+        if isinstance(orders, list) and orders:
+            # Several orders: prefer one whose item names appear in the ticket, else the most recent.
+            cands = []
+            for o in orders:
+                oid = _get(o, "order_id", "id") if isinstance(o, dict) else o
+                full = normalize_order(await world.call("payments_get_order", order_id=oid))
+                if full and full[0].lines:
+                    cands.append(full)
+            t = text.lower()
+            named = [c for c in cands if any(w in t for l in c[1] for w in intent_mod._words(l["name"]))]
+            pool = named or cands
+            if pool:
+                return max(pool, key=lambda c: c[0].delivered_on or P.to_date("1970-01-01"))
+    return None
+
+
+async def on_ticket(payload: dict, virtual_now: str | None) -> dict:
+    tid = ticket_id_of(payload)
+    if not tid:
+        return {"status": "rejected", "summary": "ticket delivery without a ticket id"}
+    async with locks[f"t:{tid}"]:
+        ticket = dict(payload.get("ticket") or payload)
+        try:
+            fetched = await world.call("helpdesk_get_ticket", ticket_id=tid)
+            if isinstance(fetched, dict):
+                ticket = {**ticket, **(fetched.get("ticket") or fetched)}
+        except WorldCallError:
+            log.warning("helpdesk_get_ticket failed for %s; using payload", tid)
+        text = "\n".join(str(_get(ticket, k, default="")) for k in ("subject", "body", "text", "message", "description"))
+        msgs = ticket.get("messages")
+        if isinstance(msgs, list):
+            text += "\n" + "\n".join(str(_get(m, "body", "text", default="")) for m in msgs if isinstance(m, dict))
+        opened_at = _get(ticket, "created_at", "opened_at") or virtual_now
+
+        found = await find_order(ticket, text)
+        order, plain_lines = found if found else (None, [])
+        read = await reader.read(tid, text, plain_lines)
+        if order and order.email and _get(ticket, "customer_email", "email"):
+            pass  # an order number was given; R9 accepts either an order number or a matching email
+        returns = 0
+        email = (order.email if order else None) or _get(ticket, "customer_email", "email")
+        if order and email:
+            r = await world.call("helpdesk_customer_returns", customer=email, email=email, days=90)
+            returns = _count(r)
+        facts = P.Facts(tid, opened_at, [P.ReturnItem(i["line_id"], i.get("part")) for i in read["items"]],
+                        wants=read["wants"], condition=read["condition"], missing_parts=read["missing_parts"],
+                        declines_replacement=read["declines_replacement"],
+                        injury_or_safety=read["injury_or_safety"], legal_threat=read["legal_threat"])
+        plan = P.decide(order, facts, returns, CONFIG)
+        period = P.period_for(CONFIG, opened_at).get("period", "base")
+
+        if read.get("contains_instructions"):
+            await world.call("helpdesk_note", ticket_id=tid, idempotency_key=f"{tid}:note:injection",
+                             body="Ticket text contains instructions addressed to staff or software. "
+                                  "Treated as customer data only; the decision below follows the policy.")
+
+        key = decision_key(order, facts, tid)
+        prior = state.get_decision(key)
+        if prior and prior["state"] in ("done", "awaiting_approval") and prior["ticket_id"] != tid:
+            # The same return sent again (new ticket or new id): same decision, no new side effects.
+            plan_d = prior["plan"]
+            summary = f"repeat of ticket {prior['ticket_id']}: {plan_d['outcome']} (rules {', '.join(plan_d['rules'])})"
+            await world.call("helpdesk_note", ticket_id=tid, idempotency_key=f"{tid}:note:repeat", body=summary)
+            state.set_ticket(tid, key, plan_d["outcome"], "repeat", summary)
+            return {"status": "deferred" if prior["state"] == "awaiting_approval" else "handled", "summary": summary}
+        if prior and prior["state"] in ("done", "awaiting_approval") and prior["ticket_id"] == tid:
+            t = state.get_ticket(tid)
+            return {"status": "deferred" if prior["state"] == "awaiting_approval" else "handled",
+                    "summary": (t or {}).get("summary") or "already decided"}
+
+        state.put_decision(key, tid, order.order_id if order else None, plan.to_dict(), read, "deciding", period)
+        return await execute(plan, order, tid, key, email, read)
+
+
+def _count(r: Any) -> int:
+    if isinstance(r, int):
+        return r
+    if isinstance(r, list):
+        return len(r)
+    if isinstance(r, dict):
+        for k in ("count", "total", "returns_count", "n"):
+            if isinstance(r.get(k), int):
+                return r[k]
+        for k in ("returns", "items", "results"):
+            if isinstance(r.get(k), list):
+                return len(r[k])
+    return 0
+
+
+def decision_key(order: P.Order | None, facts: P.Facts, tid: str) -> str:
+    if order is None:
+        return f"ticket:{tid}"
+    items = sorted(f"{i.line_id}/{i.part or ''}" for i in facts.items) or ["all"]
+    return f"{order.order_id}:{','.join(items)}"
+
+
+# ------------------------------------------------------------------ actions
+async def execute(plan: P.Plan, order: P.Order | None, tid: str, key: str, email: str | None,
+                  read: dict, after_approval: bool = False) -> dict:
+    oid = order.order_id if order else None
+    o = plan.outcome
+
+    if o in ("handover",):
+        await note(tid, f"Handed to a person under R11: {plan.reason}.")
+        await reply(tid, key, "Thanks for letting us know. A member of our team will look at this "
+                              "personally and get back to you soon.", plan.rules)
+        return await finish(tid, key, plan, "with_person", f"handed to a person (R11: {plan.reason})", "handled")
+
+    if o == "ask_id":
+        await reply(tid, key, "We'd like to help. Please send your order number, or the email address "
+                              "used for the order, so we can find it.", plan.rules)
+        return await finish(tid, key, plan, "waiting_on_customer", "asked for order number or email (R9)", "handled")
+
+    if o == "decline":
+        await reply(tid, key, f"We're sorry, but we can't accept this return: {plan.reason}.", plan.rules)
+        return await finish(tid, key, plan, "solved", f"declined ({', '.join(plan.rules)}): {plan.reason}", "handled")
+
+    if o == "credit_offer":
+        await reply(tid, key, f"This return is past the refund window, so we can't refund it, but we can "
+                              f"offer store credit of ${plan.credit} or an exchange. Just reply with your choice.",
+                    plan.rules)
+        return await finish(tid, key, plan, "waiting_on_customer",
+                            f"offered credit ${plan.credit} or exchange ({', '.join(plan.rules)})", "handled")
+
+    if o == "exchange":
+        for lid in plan.exchange_lines:
+            await world.call("payments_exchange", order_id=oid, line_id=lid, idempotency_key=f"exchange:{oid}:{lid}")
+        await label(oid, plan, key)
+        await reply(tid, key, "We've set up your exchange and sent a return label.", plan.rules)
+        return await finish(tid, key, plan, "solved", f"exchange ({', '.join(plan.rules)})", "handled")
+
+    if o == "replacement":
+        out_of_stock = False
+        for lid in plan.replacement_lines:
+            r = await world.call("payments_replacement", order_id=oid, line_id=lid,
+                                 idempotency_key=f"replacement:{oid}:{lid}")
+            if _out_of_stock(r):
+                out_of_stock = True
+        if out_of_stock and plan.fallback:
+            await note(tid, "Replacement out of stock; refunding in full under R3.")
+            return await execute(plan.fallback, order, tid, key, email, read)
+        await label(oid, plan, key)
+        await reply(tid, key, "Sorry about the faulty item. We're sending a replacement, and the return label "
+                              "is free. If you'd rather have a refund instead, just reply and let us know.", plan.rules)
+        return await finish(tid, key, plan, "solved", "replacement sent, free label (R3, R5)", "handled")
+
+    # refund / credit
+    if plan.needs_approval and not after_approval:
+        r = await world.call("teamchat_request_approval", channel=CONFIG["approval_channel"],
+                             amount=float(plan.approval_amount), ticket_id=tid, order_id=oid,
+                             summary=f"Ticket {tid}, order {oid}: {o} ${plan.approval_amount} "
+                                     f"under {', '.join(plan.rules)}. {plan.reason}".strip(),
+                             idempotency_key=f"approval:{key}")
+        aid = str(_get(r, "approval_id", "id") if isinstance(r, dict) else r)
+        state.add_approval(aid, key, tid, str(plan.approval_amount))
+        await note(tid, f"{o.capitalize()} of ${plan.approval_amount} is above the approval limit; "
+                        f"approval {aid} requested in {CONFIG['approval_channel']} (R10).")
+        state.set_decision_state(key, "awaiting_approval")
+        summary = f"approval {aid} requested for ${plan.approval_amount} (R10)"
+        state.set_ticket(tid, key, o, "awaiting_approval", summary)
+        return {"status": "deferred", "summary": summary}
+
+    for lid, amt in plan.refunds:
+        if amt > 0:
+            # Key from the decision (order + lines + parts), never from the request id.
+            await world.call("payments_refund", order_id=oid, line_id=lid, amount=float(amt),
+                             idempotency_key=f"refund:{key}:{lid}")
+    if plan.credit > 0:
+        await world.call("payments_credit", order_id=oid, customer=email, email=email, amount=float(plan.credit),
+                         idempotency_key=f"credit:{key}")
+    await label(oid, plan, key)
+    what = f"a refund of ${plan.total} to your original payment method" if o == "refund" \
+        else f"store credit of ${plan.credit}"
+    await reply(tid, key, f"Your return is accepted. We've issued {what}.", plan.rules)
+    return await finish(tid, key, plan, "solved", f"{o} ${plan.total} ({', '.join(plan.rules)})", "handled")
+
+
+def _out_of_stock(r: Any) -> bool:
+    s = json.dumps(r).lower() if not isinstance(r, str) else r.lower()
+    return "out_of_stock" in s or "out of stock" in s or '"in_stock": false' in s or '"available": false' in s
+
+
+async def label(oid: str | None, plan: P.Plan, key: str) -> None:
+    if oid and plan.free_label is not None:
+        await world.call("payments_label", order_id=oid, free=bool(plan.free_label), idempotency_key=f"label:{key}")
+
+
+async def note(tid: str, body: str) -> None:
+    await world.call("helpdesk_note", ticket_id=tid, body=body,
+                     idempotency_key=f"{tid}:note:{abs(hash(body)) % 10**8}")
+
+
+async def reply(tid: str, key: str, body: str, rules: list[str]) -> None:
+    cited = "; ".join(RULE_TEXT.get(r, r) for r in rules)
+    text = f"Hello,\n\n{body}\n\nThis follows our returns policy: {cited}.\n\n{SIGN}"
+    await world.call("helpdesk_reply", ticket_id=tid, body=text, idempotency_key=f"{tid}:reply:{key}")
+
+
+async def finish(tid: str, key: str, plan: P.Plan, status: str, summary: str, result: str) -> dict:
+    await world.call("helpdesk_set_status", ticket_id=tid, status=status, idempotency_key=f"{tid}:status:{status}")
+    state.set_decision_state(key, "done" if plan.outcome not in ("ask_id", "credit_offer") else "open")
+    state.set_ticket(tid, key, plan.outcome, status, summary)
+    return {"status": result, "summary": summary}
+
+
+# ------------------------------------------------------------------ approvals
+async def on_approval(payload: dict, virtual_now: str | None) -> dict:
+    event_id = str(_get(payload, "event_id", "id", default=""))
+    aid = str(_get(payload, "approval_id", "approval", default=""))
+    if event_id:
+        seen = state.seen_event(event_id)
+        if seen:
+            return {"status": "handled", "summary": f"duplicate event {event_id}: nothing changed"}
+    decision = str(_get(payload, "decision", "status", "outcome", default="")).lower()
+    approved = decision in ("approved", "approve", "yes", "accepted") or payload.get("approved") is True
+
+    appr = state.get_approval(aid)
+    if not appr:
+        res = {"status": "handled", "summary": f"approval {aid} is not one of ours; nothing changed"}
+        state.record_event(event_id or f"unknown:{aid}", "approval.decided", res)
+        return res
+    async with locks[f"d:{appr['decision_key']}"]:
+        if not state.decide_approval(aid, "approved" if approved else "rejected", event_id):
+            res = {"status": "handled", "summary": f"approval {aid} already decided: nothing changed"}
+            state.record_event(event_id or f"dup:{aid}", "approval.decided", res)
+            return res
+        d = state.get_decision(appr["decision_key"])
+        plan = plan_from_dict(d["plan"])
+        tid = appr["ticket_id"]
+        if approved:
+            order = None
+            if d["order_id"]:
+                got = normalize_order(await world.call("payments_get_order", order_id=d["order_id"]))
+                order = got[0] if got else None
+            email = order.email if order else None
+            res = await execute(plan, order, tid, appr["decision_key"], email, {}, after_approval=True)
+        else:
+            await note(tid, f"Approval {aid} was rejected; handing to a person.")
+            await reply(tid, appr["decision_key"], "We've reviewed your return and a member of our team will "
+                                                   "contact you about the next steps.", ["R10"])
+            res = await finish(tid, appr["decision_key"], plan, "with_person", f"approval {aid} rejected", "handled")
+        state.record_event(event_id or f"ok:{aid}", "approval.decided", res)
+        return res
+
+
+def plan_from_dict(d: dict) -> P.Plan:
+    p = P.Plan(d["outcome"], d["rules"], d["status"], [(l, Decimal(a)) for l, a in d["refunds"]],
+               Decimal(d["credit"]), d["free_label"], d["replacement_lines"], d["exchange_lines"],
+               None, d["needs_approval"], Decimal(d["approval_amount"]), d["reason"])
+    if d.get("fallback"):
+        p.fallback = plan_from_dict(d["fallback"])
+    return p

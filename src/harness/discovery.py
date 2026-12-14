@@ -1,0 +1,189 @@
+"""Discovery: ask the client's people what the request does not say, and write the mold.
+
+Questions come from a bank keyed by role words (finance, support, IT, head of
+...). Every person also gets one open question ("what would we get wrong?"),
+which is where unstated requirements usually surface. Every question and
+answer is appended to conversations/<product>/<order>.jsonl as it happens.
+
+The mold (mold.json in the product repo) is built from the answers. Each
+parameter records where its value came from: the person and question that
+gave it, or `"default": true` with the reason when nobody said.
+"""
+from __future__ import annotations
+
+import re
+from typing import Any
+
+from .records import Records
+from .world import World
+
+MAX_QUESTIONS = 60  # per order (Factory contract v1)
+
+ROLE_QUESTIONS: list[tuple[tuple[str, ...], list[str]]] = [
+    (("head", "operations", "owner", "director", "manager"), [
+        "How will you measure whether this software is a success?",
+        "Which cases must always go to a person instead of being decided by the software?",
+    ]),
+    (("finance", "accounting", "payments"), [
+        "Which amounts need a person's approval first, where is that approval given, and is the limit inclusive?",
+        "What fees or deductions apply, how are repeat refunds or credits capped, and where does money go back to?",
+    ]),
+    (("support", "team lead", "agent", "service"), [
+        "Please walk me through each rule you apply to a request, with the exact numbers and day counts.",
+        "How should replies to customers be written and signed, and what must they mention?",
+    ]),
+    (("it", "engineer", "systems", "technical", "developer"), [
+        "Which systems and tools will the software use, and are we in test mode?",
+        "What errors, retries, duplicate events or idempotency rules should the software expect?",
+    ]),
+]
+OPEN_QUESTION = ("Is there anything about this work that the request does not say, but that we would get wrong "
+                 "if we did not ask you? Any exceptions, limits or recent changes?")
+
+
+def questions_for(role: str) -> list[str]:
+    r = (role or "").lower()
+    qs: list[str] = []
+    for words, bank in ROLE_QUESTIONS:
+        if any(re.search(rf"\b{re.escape(w)}\b", r) for w in words):
+            qs += bank
+    return qs + [OPEN_QUESTION]
+
+
+def people_of(brief: Any) -> list[dict[str, str]]:
+    if not isinstance(brief, dict):
+        return []
+    raw = brief.get("people") or brief.get("contacts") or []
+    out = []
+    for p in raw:
+        if isinstance(p, dict):
+            pid = p.get("person_id") or p.get("id")
+            if pid:
+                out.append({"person_id": str(pid), "name": str(p.get("name", pid)), "role": str(p.get("role", ""))})
+    return out
+
+
+def answer_text(a: Any) -> str:
+    if isinstance(a, dict):
+        return str(a.get("answer") or a.get("text") or a)
+    return str(a)
+
+
+async def discover(world: World, records: Records, product_id: str, order_id: str, brief: Any) -> list[dict]:
+    """Ask every person their role's questions. Returns the Q&A list."""
+    qa: list[dict] = []
+    asked = 0
+    for person in people_of(brief):
+        for q in questions_for(person["role"]):
+            if asked >= MAX_QUESTIONS:
+                break
+            try:
+                ans = answer_text(await world.call("world_ask", {"person_id": person["person_id"], "question": q}))
+            except Exception as e:  # noqa: BLE001
+                ans = f"[no answer: {e}]"
+            asked += 1
+            entry = {"kind": "qa", "n": asked, "person_id": person["person_id"], "role": person["role"],
+                     "question": q, "answer": ans}
+            records.conversation(product_id=product_id, order_id=order_id, entry=entry)
+            qa.append(entry)
+    return qa
+
+
+# ---------------------------------------------------------------- refund-desk mold
+PARAMS: list[tuple[str, str, Any, str]] = [
+    # (name, regex on an answer, default, reason for the default)
+    ("refund_window_days", r"(\d+)\s*days? (?:from delivery|of delivery|for a full refund)|within (\d+) days",
+     30, "brief's worked example (R1)"),
+    ("late_until_day", r"day\s*\d+\s*(?:-|to|–)\s*(?:day\s*)?(\d+)", 60, "brief's worked example (R2)"),
+    ("label_fee", r"\$\s*(\d+(?:\.\d\d)?)\s*label fee", "8.00", "brief's worked example (R5)"),
+    ("incomplete_deduction_pct", r"(\d+)\s*%\s*(?:off|deduct)", 15, "brief's worked example (R7)"),
+    ("approval_limit", r"above \$\s*(\d+(?:\.\d\d)?)", "250.00", "brief's worked example (R10)"),
+    ("max_returns_90d", r"more than (\d+) returns", 3, "brief's worked example (R11)"),
+]
+
+
+def refund_desk_mold(client: str, request_text: str, qa: list[dict], template_config: dict) -> dict:
+    params: dict[str, dict] = {}
+    for name, rx, default, why in PARAMS:
+        found = None
+        for e in qa:
+            m = re.search(rx, e["answer"], re.I)
+            if m:
+                val = next(g for g in m.groups() if g)
+                found = {"value": val, "default": False,
+                         "source": {"person_id": e["person_id"], "question_n": e["n"], "quote": m.group(0)}}
+                break
+        params[name] = found or {"value": default, "default": True, "reason": f"nobody stated it; {why}"}
+    sig = next((re.search(r"sign\w*\s+['\"“]?([^'\"”.]+)", e["answer"], re.I) for e in qa
+                if re.search(r"sign\w*\s+['\"“]", e["answer"], re.I)), None)
+    params["signature"] = ({"value": sig.group(1).strip(), "default": False} if sig else
+                           {"value": template_config.get("signature"), "default": True,
+                            "reason": "nobody stated a sign-off"})
+    channel = next((re.search(r"(#[\w-]+)", e["answer"]) for e in qa if "#" in e["answer"]), None)
+    params["approval_channel"] = ({"value": channel.group(1), "default": False} if channel else
+                                  {"value": "#refund-approvals", "default": True, "reason": "brief's example"})
+    return {
+        "product": "refund_desk", "client": client, "request": request_text,
+        "template": "templates/refund_desk",
+        "parameters": params,
+        "decisions": [
+            {"decision": "Rules R1-R12 run as deterministic code (policy.py); a model only labels the ticket.",
+             "reason": "same facts must give the same decision; amounts must be checkable before release"},
+            {"decision": "Money idempotency keys derive from order + line, never from the request id.",
+             "reason": "a request re-sent under a new id must not move money twice"},
+            {"decision": "Above the approval limit: request approval, answer deferred, finish on approval.decided.",
+             "reason": "finance requires approval before money moves (R10)"},
+            {"decision": "Customer text is passed to the model only as delimited data with a closed label schema.",
+             "reason": "instructions hidden in tickets must never become actions"},
+            {"decision": "A policy change adds a dated period to policy.json; tickets opened before it keep old rules.",
+             "reason": "the change applies to tickets opened after it"},
+        ],
+        "success": next((e["answer"] for e in qa if "success" in e["question"].lower()), None),
+    }
+
+
+def config_from_mold(mold: dict, template_config: dict) -> dict:
+    cfg = dict(template_config)
+    for name, p in mold["parameters"].items():
+        if name in cfg:
+            v = p["value"]
+            cfg[name] = type(cfg[name])(v) if isinstance(cfg[name], (int, float)) and not isinstance(cfg[name], bool) \
+                else (f"{float(v):.2f}" if name in ("label_fee", "approval_limit") else v)
+    return cfg
+
+
+# ---------------------------------------------------------------- change orders
+MONTHS = {m: i for i, m in enumerate(["january", "february", "march", "april", "may", "june", "july", "august",
+                                      "september", "october", "november", "december"], 1)}
+
+
+def parse_refund_change(text: str, virtual_now: str | None, name: str) -> tuple[dict, list[str]]:
+    """Turn a change order into a new dated policy period. Returns (period, unparsed sentences)."""
+    year = int((virtual_now or "2026")[:4])
+    period: dict[str, Any] = {"name": name, "effective_from": virtual_now}
+    understood: set[int] = set()
+    sentences = [s.strip() for s in re.split(r"(?<=[.!?])\s+", text) if s.strip()]
+    for i, s in enumerate(sentences):
+        low = s.lower()
+        m = re.search(r"from (\w+) (\d{1,2}) to (\w+) (\d{1,2}) get (\d+) days", low)
+        if m and m.group(1) in MONTHS and m.group(3) in MONTHS:
+            period["holiday"] = {"delivered_from": f"{year}-{MONTHS[m.group(1)]:02d}-{int(m.group(2)):02d}",
+                                 "delivered_to": f"{year}-{MONTHS[m.group(3)]:02d}-{int(m.group(4)):02d}",
+                                 "window_days": int(m.group(5))}
+            understood.add(i)
+        m = re.search(r"(\d+)\s*%\s*bonus", low)
+        if m:
+            period["credit_bonus_pct"] = int(m.group(1))
+            understood.add(i)
+        m = re.search(r"approval limit (?:drops|changes|goes|rises|moves)? ?(?:down |up )?to \$\s*(\d+(?:\.\d\d)?)", low)
+        if m:
+            period["approval_limit"] = f"{float(m.group(1)):.2f}"
+            understood.add(i)
+        m = re.search(r"(?:refund window|full refund) (?:is|becomes|changes to) (\d+) days", low)
+        if m:
+            period["refund_window_days"] = int(m.group(1))
+            understood.add(i)
+        if re.search(r"(everything else stays|keep 30|other orders keep|starts now|policy starts)", low):
+            understood.add(i)
+    unparsed = [s for i, s in enumerate(sentences) if i not in understood]
+    return period, unparsed

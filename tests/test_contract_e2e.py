@@ -71,7 +71,7 @@ async def test_full_contract_walk(servers):
     assert d["contract_version"] == "1"
 
     order = {"order_id": "o-1", "run_id": "run-1", "kind": "new_product", "client_name": "Acme Shop",
-             "request_text": "build me a refund desk",
+             "request_text": "build me a team lunch planner",
              "world": {"mcp_url": world_url, "factory_token": "f", "app_token": "a", "expires_at": None},
              "virtual_now": "2026-12-14T09:00:00Z"}
     r1 = await call(url, SECRET, "submit_order", order)
