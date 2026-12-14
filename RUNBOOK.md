@@ -47,6 +47,17 @@ lives in a free organization.
    ```
 6. Check: `python scripts\check_github_app.py` should print `OK: installation token minted`.
 
+## Rehearse before the real run (optional, recommended)
+
+```powershell
+python scripts\rehearse.py halden   # interim scenario against a local fake world (no model needed)
+python scripts\rehearse.py gym      # an unknown client: exercises the Friday build loop with DeepSeek
+```
+
+Each prints the order's progress, every delivery's answer next to what we expect, and the
+world's effects. Records go to `.rehearsal\` (git-ignored), never into the real `ledger\`.
+Stop the real harness (window 1) first if it uses port 8000; the rehearsal picks free ports.
+
 ## 1. Start the harness (window 1)
 
 ```powershell
