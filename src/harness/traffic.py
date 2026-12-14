@@ -36,6 +36,8 @@ TERMINAL = {"handled", "deferred", "rejected"}
 
 class TrafficChannel:
     def __init__(self, store: Store, deployer: Deployer, deadline_s: float = 60.0, on_answer=None):
+        self.restore = None  # async (product_id, version) -> Running | None, set by the order pipeline
+        self._restoring: dict[tuple[str, str], asyncio.Future] = {}
         self.on_answer = on_answer  # called once per request_id with the first answer (deliveries/ log)
         self.store = store
         self.deployer = deployer
@@ -99,6 +101,8 @@ class TrafficChannel:
         request_id, product_id = args["request_id"], args.get("product_id")
         version = self.live_version(product_id) if product_id else None
         running = self.deployer.get(product_id, version) if version else None
+        if running is None and version and self.restore:
+            running = await self.restore(product_id, version)  # harness restarted: bring the live version back
         if running is None:
             return self._answer(request_id, "rejected", version,
                                 f"no live version for product {product_id!r}")

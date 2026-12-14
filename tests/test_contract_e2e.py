@@ -110,3 +110,26 @@ async def test_full_contract_walk(servers):
     assert (work / "rec" / "ledger" / "acme-shop.jsonl").exists()
     lines = (work / "rec" / "deliveries" / "run-1.jsonl").read_text().splitlines()
     assert len([l for l in lines if '"req-1"' in l]) == 1  # a repeat is not logged twice
+
+
+async def test_restart_restores_live_version(tmp_path):
+    """Kill the harness after go-live; the next delivery brings the live version back."""
+    hp, wp = free_port(), free_port()
+    env = {**os.environ, "HARNESS_SECRET": SECRET, "HARNESS_WORKDIR": str(tmp / "w") if (tmp := tmp_path) else "",
+           "HARNESS_RECORDS_DIR": str(tmp_path / "rec"), "PORT": str(hp), "PYTHONPATH": str(ROOT / "src")}
+    world = subprocess.Popen([sys.executable, str(ROOT / "scripts" / "fake_world.py")], env={**os.environ, "PORT": str(wp)})
+    h = subprocess.Popen([sys.executable, "-m", "harness"], env=env)
+    try:
+        wait_up(f"http://127.0.0.1:{hp}/healthz"); wait_up(f"http://127.0.0.1:{wp}/mcp")
+        url = f"http://127.0.0.1:{hp}/mcp"
+        await call(url, SECRET, "submit_order", {"order_id": "r1", "run_id": "rr", "kind": "new_product",
+                                                 "client_name": "Lunch Co", "request_text": "lunch planner",
+                                                 "world": {"mcp_url": f"http://127.0.0.1:{wp}/mcp"}})
+        assert (await wait_state(url, "r1", "live"))["state"] == "live"
+        h.terminate(); h.wait()
+        h = subprocess.Popen([sys.executable, "-m", "harness"], env=env)
+        wait_up(f"http://127.0.0.1:{hp}/healthz")
+        r = await call(url, SECRET, "deliver", {"product_id": "lunch-co", "request_id": "x1", "kind": "k"})
+        assert r["status"] == "handled" and r["served_by_version"] == "v1"
+    finally:
+        h.terminate(); world.terminate()

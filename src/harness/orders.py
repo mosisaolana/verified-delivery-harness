@@ -69,6 +69,28 @@ class OrderPipeline:
         self.workdir = workdir
         self._tasks: dict[str, asyncio.Task] = {}
         self._product_locks: dict[str, asyncio.Lock] = {}
+        self._restore_lock = asyncio.Lock()
+        traffic.restore = self.restore
+
+    async def restore(self, pid: str, version: str):
+        """Restart a live version after a harness restart, from its exported directory and its order's env."""
+        async with self._restore_lock:
+            running = self.deployer.get(pid, version)
+            if running:
+                return running
+            v = self.store.get_version(pid, version)
+            app_dir = self.deployer.version_dir(pid, version)
+            if not v or not app_dir.exists():
+                return None
+            o = self.store.get_order(v["order_id"]) if v.get("order_id") else None
+            first = self._first_order(pid)
+            world_info = {**json.loads((first or {}).get("world_json") or "{}"),
+                          **{k: x for k, x in json.loads((o or {}).get("world_json") or "{}").items() if x}}
+            gw = (o or {}).get("gateway_json") or (first or {}).get("gateway_json")
+            llm = modelcfg.resolve(json.loads(gw) if gw else None)
+            env = {"WORLD_MCP_URL": world_info.get("mcp_url", ""), "APP_TOKEN": world_info.get("app_token", ""), **llm}
+            log.warning("restoring %s %s after restart", pid, version)
+            return await self.deployer.start(pid, version, app_dir, env)
 
     # ---- entry point from submit_order ---------------------------------
     def accept(self, order: dict[str, Any]) -> dict[str, Any]:

@@ -42,7 +42,7 @@ class World:
         self.token = token
 
     async def call(self, tool: str, args: dict[str, Any] | None = None) -> Any:
-        headers = {"Authorization": f"Bearer {self.token}"}
+        headers = {"Authorization": f"Bearer {self.token}"} if self.token else {}
         async with streamablehttp_client(self.mcp_url, headers=headers) as (read, write, _):
             async with ClientSession(read, write) as session:
                 await session.initialize()
@@ -53,7 +53,7 @@ class World:
         return obj
 
     async def list_tools(self) -> list[dict[str, Any]]:
-        headers = {"Authorization": f"Bearer {self.token}"}
+        headers = {"Authorization": f"Bearer {self.token}"} if self.token else {}
         async with streamablehttp_client(self.mcp_url, headers=headers) as (read, write, _):
             async with ClientSession(read, write) as session:
                 await session.initialize()

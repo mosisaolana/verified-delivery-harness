@@ -91,4 +91,4 @@ git push
 | Order stuck in `testing` then `failed` | The gate refused the build; the reason is in `gate/<product>.jsonl` |
 | Deliveries `rejected: no live version` | Order failed before going live; check `order_status` note |
 | ngrok URL down | Restart window 2; the static URL stays the same |
-| Restarted the harness mid-shift | Live versions are not restarted automatically yet (known gap); do not restart during a shift |
+| Restarted the harness mid-shift | The live version is restarted on the next delivery (a few seconds); avoid it during a change-over |
