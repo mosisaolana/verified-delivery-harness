@@ -30,6 +30,7 @@ from typing import Any
 from . import discovery, modelcfg
 from .deploy import Deployer
 from .gate import run_gate
+from .publish import Publisher
 from .records import Records
 from .store import Store
 from .traffic import TrafficChannel
@@ -70,6 +71,7 @@ class OrderPipeline:
         self._tasks: dict[str, asyncio.Task] = {}
         self._product_locks: dict[str, asyncio.Lock] = {}
         self._restore_lock = asyncio.Lock()
+        self.publisher = Publisher()
         traffic.restore = self.restore
 
     async def restore(self, pid: str, version: str):
@@ -157,17 +159,19 @@ class OrderPipeline:
         self._set(oid, "building", "mold", f"writing the mold ({template})")
         t0 = time.time()
         repo = self.workdir / "products" / pid
-        commit = self._init_repo(repo, pid, run_id, o, template, qa)
+        commit, issue = await asyncio.to_thread(self._init_repo, repo, pid, run_id, o, template, qa)
+        pushed = await asyncio.to_thread(self.publisher.push, repo, pid)
         self.records.stage(product_id=pid, order_id=oid, run_id=run_id, stage="implement", harness="template+mold",
                            model=None, started=t0, outcome="ok", commit=commit,
-                           notes=f"templates/{template} configured from mold.json")
+                           notes=f"templates/{template} configured from mold.json; issue {issue}; push {pushed}")
 
         # ---- testing + deploying
         version = "v1"
         await self._gate_deploy_switch(o, pid, version, repo, commit, world_info, suite)
 
-        release = {"product_id": pid, "version": version, "repo_url": self._repo_url(pid),
-                   "commit_sha": commit, "notes": f"{template}; gate suite={suite}"}
+        release = {"product_id": pid, "version": version, "repo_url": self.publisher.repo_url(pid),
+                   "commit_sha": commit, "notes": f"{template}; gate suite={suite}; issue {issue}"}
+        await asyncio.to_thread(self.publisher.close_issue, pid, issue, f"Released as {version} ({commit}) in run {run_id}.")
         if world:
             await world.call("mark_build_complete", {"order_id": oid, "release": release})
         self.records.release({**release, "run_id": run_id, "order_id": oid, "kind": "new_product"})
@@ -205,16 +209,20 @@ class OrderPipeline:
             mold_path.write_text(json.dumps(mold, indent=2) + "\n")
             notes = f"new period {period}; unparsed: {unparsed}"
         (repo / "CHANGES.md").open("a", encoding="utf-8").write(f"\n## {version} (order {oid})\n\n{o['request_text']}\n")
+        issue = await asyncio.to_thread(self.publisher.open_issue, repo, pid, f"Change order {oid} -> {version}",
+                                        f"Run {run_id}\n\n{o['request_text']}")
         git(repo, "add", "-A")
-        git(repo, "commit", "-m", f"{version}: change order {oid}\n\nIssue: change-{oid}\nRun: {run_id}\nOrder: {oid}")
+        git(repo, "commit", "-m", f"{version}: change order {oid} ({issue})\n\nIssue: {issue}\nRun: {run_id}\nOrder: {oid}")
         commit = git(repo, "rev-parse", "HEAD")
+        notes += f"; push {await asyncio.to_thread(self.publisher.push, repo, pid)}"
         self.records.stage(product_id=pid, order_id=oid, run_id=run_id, stage="implement", harness="mold-change",
                            model=None, started=t0, outcome="ok", commit=commit, notes=notes[:1000])
 
         await self._gate_deploy_switch(o, pid, version, repo, commit, world_info, suite)
 
-        release = {"product_id": pid, "version": version, "repo_url": self._repo_url(pid),
-                   "commit_sha": commit, "notes": f"change order {oid}"}
+        release = {"product_id": pid, "version": version, "repo_url": self.publisher.repo_url(pid),
+                   "commit_sha": commit, "notes": f"change order {oid}; issue {issue}"}
+        await asyncio.to_thread(self.publisher.close_issue, pid, issue, f"Live as {version} ({commit}) in run {run_id}.")
         if world:
             await world.call("report_change_live", {"order_id": oid, "version": version, "commit_sha": commit})
         self.records.release({**release, "run_id": run_id, "order_id": oid, "kind": "change"})
@@ -264,7 +272,8 @@ class OrderPipeline:
         self.store.upsert_version(pid, version, state="stopped")
 
     def _init_repo(self, repo: Path, pid: str, run_id: str | None, o: dict[str, Any], template: str,
-                   qa: list[dict]) -> str:
+                   qa: list[dict]) -> tuple[str, str]:
+        self.publisher.ensure_repo(pid, f"{o.get('client_name') or pid}: built by the delivery harness")
         if repo.exists():
             shutil.rmtree(repo)
         shutil.copytree(TEMPLATES / template, repo, ignore=shutil.ignore_patterns("__pycache__", "*.db*"))
@@ -281,9 +290,9 @@ class OrderPipeline:
                                                         "questions": len(qa)}, indent=2) + "\n")
         (repo / ".gitignore").write_text("__pycache__/\n*.db\n*.db-*\n")
         subprocess.run(["git", "init", "-q", "-b", "main", str(repo)], check=True)
+        issue = self.publisher.open_issue(repo, pid, f"Build v1 for order {o['order_id']}",
+                                          f"Run {run_id}\n\nRequest:\n\n{o.get('request_text')}\n\n"
+                                          f"Mold: mold.json ({len(qa)} questions asked)")
         git(repo, "add", "-A")
-        git(repo, "commit", "-m", f"v1: initial build for order {o['order_id']}\n\nIssue: build-{o['order_id']}\nRun: {run_id}")
-        return git(repo, "rev-parse", "HEAD")
-
-    def _repo_url(self, pid: str) -> str:
-        return f"local://products/{pid}"  # replaced by the GitHub repo URL once the GitHub App is set up
+        git(repo, "commit", "-m", f"v1: initial build for order {o['order_id']} ({issue})\n\nIssue: {issue}\nRun: {run_id}")
+        return git(repo, "rev-parse", "HEAD"), issue

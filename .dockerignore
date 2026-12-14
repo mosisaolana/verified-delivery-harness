@@ -1,0 +1,11 @@
+.git
+.venv
+.work
+.env
+**/__pycache__
+**/*.db*
+ledger
+conversations
+deliveries
+gate
+releases.jsonl

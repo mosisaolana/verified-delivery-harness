@@ -133,3 +133,30 @@ async def test_restart_restores_live_version(tmp_path):
         assert r["status"] == "handled" and r["served_by_version"] == "v1"
     finally:
         h.terminate(); world.terminate()
+
+
+async def test_sandbox_env_pushes_release_commit_to_git_remote(tmp_path):
+    """Sandbox mode: SIMHOURS_WORKDIR + SIMHOURS_GIT_REMOTE. The released commit must be in the remote."""
+    remote = tmp_path / "remote.git"
+    subprocess.run(["git", "init", "-q", "--bare", str(remote)], check=True)
+    hp, wp = free_port(), free_port()
+    env = {k: v for k, v in os.environ.items() if not k.startswith("HARNESS_")}
+    env.update({"SIMHOURS_WORKDIR": str(tmp_path / "work"), "SIMHOURS_GIT_REMOTE": str(remote),
+                "HARNESS_SECRET": SECRET, "PORT": str(hp), "PYTHONPATH": str(ROOT / "src")})
+    world = subprocess.Popen([sys.executable, str(ROOT / "scripts" / "fake_world.py")], env={**os.environ, "PORT": str(wp)})
+    h = subprocess.Popen([sys.executable, "-m", "harness"], env=env)
+    try:
+        wait_up(f"http://127.0.0.1:{hp}/healthz"); wait_up(f"http://127.0.0.1:{wp}/mcp")
+        url = f"http://127.0.0.1:{hp}/mcp"
+        await call(url, SECRET, "submit_order", {"order_id": "s1", "run_id": "rs", "kind": "new_product",
+                                                 "client_name": "Lunch Co", "request_text": "lunch planner",
+                                                 "world": {"mcp_url": f"http://127.0.0.1:{wp}/mcp"}})
+        st = await wait_state(url, "s1", "live")
+        assert st["state"] == "live", st
+        sha = st["release"]["commit_sha"]
+        out = subprocess.run(["git", "-C", str(remote), "rev-parse", "refs/heads/products/lunch-co"],
+                             capture_output=True, text=True).stdout.strip()
+        assert out == sha
+        assert (tmp_path / "work" / "records" / "ledger" / "lunch-co.jsonl").exists()
+    finally:
+        h.terminate(); world.terminate()

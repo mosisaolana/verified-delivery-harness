@@ -31,10 +31,12 @@ ROOT = Path(__file__).resolve().parents[2]
 
 class Settings:
     def __init__(self) -> None:
-        self.secret = os.environ.get("HARNESS_SECRET", "")
+        self.secret = (os.environ.get("HARNESS_SECRET") or os.environ.get("SIMHOURS_REGISTRATION_SECRET")
+                       or os.environ.get("SIMHOURS_SECRET") or "")
         self.workdir = Path(os.environ.get("SIMHOURS_WORKDIR") or os.environ.get("HARNESS_WORKDIR")
                             or ROOT / ".work").resolve()
-        self.records_dir = Path(os.environ.get("HARNESS_RECORDS_DIR") or ROOT).resolve()
+        default_records = Path(os.environ["SIMHOURS_WORKDIR"]) / "records" if os.environ.get("SIMHOURS_WORKDIR") else ROOT
+        self.records_dir = Path(os.environ.get("HARNESS_RECORDS_DIR") or default_records).resolve()
         self.repo_url = os.environ.get("HARNESS_REPO_URL", "")
         self.name = os.environ.get("HARNESS_NAME", "verified-delivery-harness")
         self.deadline_s = float(os.environ.get("HARNESS_DELIVER_DEADLINE_S", "60"))

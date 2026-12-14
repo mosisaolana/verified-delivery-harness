@@ -26,7 +26,7 @@ def run_gate(records: Records, product_id: str, version: str, version_dir: Path,
     checks = ROOT / "checks" / suite
     if not checks.exists():
         result = {"passed": True, "runs": 0, "note": f"no check suite {suite!r}; released without checks"}
-        records._append(f"gate/{product_id}.jsonl", {"ts": utc_now(), "version": version, **result})
+        records._append(f"gate/{product_id}.jsonl", {"ts": utc_now(), "product_id": product_id, "version": version, **result})
         return result
     outs = []
     t0 = time.time()
@@ -44,5 +44,5 @@ def run_gate(records: Records, product_id: str, version: str, version_dir: Path,
                      "failures": re.findall(r"FAILED (\S+)", tail)})
     ok = all(o["exit"] == 0 for o in outs)
     result = {"passed": ok, "suite": suite, "runs": outs, "seconds": round(time.time() - t0, 2)}
-    records._append(f"gate/{product_id}.jsonl", {"ts": utc_now(), "version": version, **result})
+    records._append(f"gate/{product_id}.jsonl", {"ts": utc_now(), "product_id": product_id, "version": version, **result})
     return result
