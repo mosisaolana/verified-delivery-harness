@@ -1,0 +1,48 @@
+"""The build loop for an unknown client, with canned model answers (HARNESS_FAKE_LLM):
+mold -> holdout checks outside the product repo -> builder -> gate -> deploy -> deliveries; plus mutation run."""
+import asyncio
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts"))
+from simhours_client import call  # noqa: E402
+from test_contract_e2e import free_port, wait_up, wait_state, SECRET  # noqa: E402
+
+
+async def test_unknown_client_build_loop(tmp_path):
+    hp, wp = free_port(), free_port()
+    env = {**os.environ, "HARNESS_SECRET": SECRET, "HARNESS_WORKDIR": str(tmp_path / "w"),
+           "HARNESS_RECORDS_DIR": str(tmp_path / "rec"), "PORT": str(hp), "PYTHONPATH": str(ROOT / "src"),
+           "HARNESS_FAKE_LLM": str(ROOT / "tests" / "fake_llm")}
+    world = subprocess.Popen([sys.executable, str(ROOT / "scripts" / "fake_world.py")], env={**os.environ, "PORT": str(wp)})
+    h = subprocess.Popen([sys.executable, "-m", "harness"], env=env)
+    try:
+        wait_up(f"http://127.0.0.1:{hp}/healthz"); wait_up(f"http://127.0.0.1:{wp}/mcp")
+        url = f"http://127.0.0.1:{hp}/mcp"
+        await call(url, SECRET, "submit_order", {"order_id": "f1", "run_id": "rf", "kind": "new_product",
+                                                 "client_name": "Fee Desk", "request_text": "waive late fees",
+                                                 "world": {"mcp_url": f"http://127.0.0.1:{wp}/mcp", "factory_token": "f"}})
+        st = await wait_state(url, "f1", "live", timeout=120)
+        assert st["state"] == "live", st
+        repo = tmp_path / "w" / "products" / "fee-desk"
+        assert (repo / "rules.py").exists() and (repo / "mold.json").exists()
+        assert not list(repo.rglob("test_*.py")), "checks must not be in the product repo"
+        assert (tmp_path / "w" / "checks" / "fee-desk" / "test_rules.py").exists()
+        r = await call(url, SECRET, "deliver", {"product_id": "fee-desk", "request_id": "d1", "kind": "ticket.created",
+                                               "payload": {"ticket_id": "t1", "fee": 20, "account_age_days": 400}})
+        assert r["status"] == "handled" and "waive" in r["summary"]
+        ledger = [json.loads(l) for l in (tmp_path / "rec" / "ledger" / "fee-desk.jsonl").read_text().splitlines()]
+        assert {"analyse", "examine", "implement", "evaluate", "deploy"} <= {e["stage"] for e in ledger}
+        for _ in range(60):  # mutation run happens in the background
+            mp = tmp_path / "rec" / "gate" / "mutations-fee-desk.jsonl"
+            if mp.exists():
+                break
+            await asyncio.sleep(1)
+        m = json.loads(mp.read_text().splitlines()[-1])
+        assert m["mutants"] > 0 and m["caught"] >= 1
+    finally:
+        h.terminate(); world.terminate()

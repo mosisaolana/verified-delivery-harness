@@ -21,9 +21,11 @@ from .records import Records, utc_now
 ROOT = Path(__file__).resolve().parents[2]
 
 
-def run_gate(records: Records, product_id: str, version: str, version_dir: Path, suite: str,
+def run_gate(records: Records, product_id: str, version: str, version_dir: Path, suite: str | Path,
              runs: int = 2, extra_env: dict[str, str] | None = None) -> dict:
-    checks = ROOT / "checks" / suite
+    """suite: a name under checks/ in this repo, or a directory (the examiner's holdout for a product)."""
+    checks = Path(suite) if isinstance(suite, Path) or "/" in str(suite) or "\\" in str(suite) else ROOT / "checks" / suite
+    suite = str(suite)
     if not checks.exists():
         result = {"passed": True, "runs": 0, "note": f"no check suite {suite!r}; released without checks"}
         records._append(f"gate/{product_id}.jsonl", {"ts": utc_now(), "product_id": product_id, "version": version, **result})

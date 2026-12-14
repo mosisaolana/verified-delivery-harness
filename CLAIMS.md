@@ -24,6 +24,8 @@ no file behind it is removed, not kept.
 | G3 | The checks were written by the same author as the app (with Claude), not by an independent examiner model. |
 | G4 | Tool argument names of the real world are fitted at run time from the tools' schemas (`worldapi.fit_args`); mismatches show up only in a real run. |
 | G5 | Change orders for the refund desk are parsed with patterns for the brief's kinds of change (windows, bonus, approval limit); other sentences are recorded as `unparsed` in the mold and not applied. |
+| G7 | The build loop for unknown clients (`build_loop.py`) is tested end to end only with canned model answers (`tests/fake_llm/`); its first run with a real model will be on the Friday scenario or a rehearsal. |
+| G8 | If the builder cannot pass the gate in 4 attempts, the order fails and the product has no live version (no safe fallback yet). |
 | G6 | Model cost per delivery needs `prices.json` filled from the provider's price page; until then RESULTS.md reports "no price". |
 
 ## Note to a client

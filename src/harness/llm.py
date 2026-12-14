@@ -1,0 +1,127 @@
+"""The harness's own model calls (analyse, examiner, implement), with cost accounting.
+
+Any OpenAI-compatible endpoint (modelcfg.resolve). Each call returns its text and a
+Usage (tokens, seconds, cost from prices.json or None when no price is known), which
+the caller writes to the ledger. Roles can be routed to different models through
+HARNESS_MODEL_<ROLE> (e.g. HARNESS_MODEL_EXAMINER=deepseek-reasoner), so the examiner
+can run on a different model from the builder.
+"""
+from __future__ import annotations
+
+import json
+import os
+import time
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+import httpx
+
+from . import modelcfg
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+@dataclass
+class Usage:
+    model: str
+    tokens_in: int = 0
+    tokens_out: int = 0
+    seconds: float = 0.0
+    cost_usd: float | None = None
+
+    def add(self, other: "Usage") -> None:
+        self.tokens_in += other.tokens_in
+        self.tokens_out += other.tokens_out
+        self.seconds += other.seconds
+        if other.cost_usd is not None:
+            self.cost_usd = (self.cost_usd or 0.0) + other.cost_usd
+
+
+def prices() -> dict[str, Any]:
+    p = ROOT / "prices.json"
+    return json.loads(p.read_text()) if p.exists() else {}
+
+
+class LLM:
+    def __init__(self, gateway: dict | None = None):
+        self.cfg = modelcfg.resolve(gateway)
+
+    @property
+    def available(self) -> bool:
+        return bool(self.cfg["LLM_BASE_URL"] and self.cfg["LLM_API_KEY"]) or bool(os.environ.get("HARNESS_FAKE_LLM"))
+
+    def model_for(self, role: str) -> str:
+        return os.environ.get(f"HARNESS_MODEL_{role.upper()}") or self.cfg["LLM_MODEL"] or "deepseek-chat"
+
+    async def chat(self, role: str, system: str, user: str, json_mode: bool = False,
+                   max_tokens: int = 8000) -> tuple[str, Usage]:
+        model = self.model_for(role)
+        fake = os.environ.get("HARNESS_FAKE_LLM")
+        if fake:  # tests: canned answers per role, from a directory
+            text = (Path(fake) / f"{role}.txt").read_text(encoding="utf-8")
+            return text, Usage(model="fake", tokens_in=len(user) // 4, tokens_out=len(text) // 4, cost_usd=0.0)
+        body: dict[str, Any] = {"model": model, "temperature": 0, "max_tokens": max_tokens,
+                                "messages": [{"role": "system", "content": system},
+                                             {"role": "user", "content": user}]}
+        if json_mode:
+            body["response_format"] = {"type": "json_object"}
+        t0 = time.time()
+        last: Exception | None = None
+        for attempt in range(4):
+            try:
+                async with httpx.AsyncClient(timeout=300) as c:
+                    r = await c.post(f"{self.cfg['LLM_BASE_URL']}/chat/completions",
+                                     headers={"Authorization": f"Bearer {self.cfg['LLM_API_KEY']}"}, json=body)
+                if r.status_code >= 500 or r.status_code == 429:
+                    raise httpx.HTTPStatusError(f"{r.status_code}", request=r.request, response=r)
+                r.raise_for_status()
+                data = r.json()
+                break
+            except (httpx.HTTPError, ValueError) as e:
+                last = e
+                await _sleep(2 ** attempt)
+        else:
+            raise RuntimeError(f"model call failed: {last}")
+        u = data.get("usage") or {}
+        usage = Usage(model=model, tokens_in=int(u.get("prompt_tokens", 0)), tokens_out=int(u.get("completion_tokens", 0)),
+                      seconds=time.time() - t0)
+        p = prices().get(model)
+        if p:
+            usage.cost_usd = usage.tokens_in / 1e6 * p["input_per_mtok"] + usage.tokens_out / 1e6 * p["output_per_mtok"]
+        return data["choices"][0]["message"]["content"] or "", usage
+
+
+async def _sleep(s: float) -> None:
+    import asyncio
+    await asyncio.sleep(s)
+
+
+def parse_json(text: str) -> Any:
+    t = text.strip()
+    if t.startswith("```"):
+        t = t.split("\n", 1)[1] if "\n" in t else t
+        t = t.rsplit("```", 1)[0]
+    start = min((i for i in (t.find("{"), t.find("[")) if i >= 0), default=0)
+    return json.loads(t[start:])
+
+
+def parse_files(text: str) -> dict[str, str]:
+    """Files in the form:  === FILE: name.py ===  <content>  === END ===  (fences inside are stripped)."""
+    files: dict[str, str] = {}
+    cur: str | None = None
+    buf: list[str] = []
+    for line in text.splitlines():
+        s = line.strip()
+        if s.startswith("=== FILE:") and s.endswith("==="):
+            cur, buf = s[len("=== FILE:"):-3].strip(), []
+        elif s == "=== END ===" and cur:
+            body = "\n".join(buf).strip("\n")
+            if body.startswith("```"):
+                body = body.split("\n", 1)[1] if "\n" in body else ""
+                body = body.rsplit("```", 1)[0]
+            files[cur] = body.rstrip() + "\n"
+            cur = None
+        elif cur is not None:
+            buf.append(line)
+    return files

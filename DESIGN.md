@@ -14,7 +14,7 @@ only `initialize`, `tools/list` and `describe` are served, because Sim Hours che
 twice is one order, enforced by the primary key) and returns in milliseconds; the work runs
 as a background task, one build at a time per product.
 
-## Discovery and the mold [built for refund desks; Friday: model-written questions]
+## Discovery and the mold [built; model follow-ups tested only with canned answers]
 
 `discovery.py` reads `world_brief`, then asks each person questions chosen by their role
 (head of operations, finance, support, IT) plus one open question to everyone ("what would
@@ -28,10 +28,16 @@ repo) records each parameter with its source (person, question number, quoted wo
 Each order runs: discover → implement → evaluate (gate) → deploy, and each stage run is
 one line in `ledger/<product>.jsonl` (product, order, run, stage, harness, model, tokens,
 cost, time, outcome, commit). For Halden Trail, *implement* configures the refund-desk
-template from the mold (no model: the rules are known and amounts must be exact). **[Friday]**
-*implement* for an unknown app is routed to a coding agent on a cheap model, with
-*analyse/plan* on a stronger one; routing changes go to `routing.jsonl` with reason and
-measured effect.
+template from the mold (no model: the rules are known and amounts must be exact).
+
+For an unknown client (`build_loop.py`): *analyse* (analyst role) asks up to two rounds of
+follow-up questions and writes the mold, including the `facts → decision` interface;
+*examine* (examiner role) writes pytest checks for `rules.decide()` from the mold alone;
+*implement* (builder role) writes `rules.py`, `handler.py` and `config.json` inside a fixed
+frame (`templates/rule_app`: health, deliver, duplicate events, locks, retries, closed-schema
+reading of customer text). After a failed gate the builder is told only the failing test
+names. Each role can be routed to its own model (`HARNESS_MODEL_<ROLE>`); routing changes
+go to `routing.jsonl` with reason and measured effect.
 
 ## Checks and the gate [built]
 
@@ -41,9 +47,12 @@ against it, twice (so money-moving checks run more than once); a version is rele
 if every run passes. Each decision is appended to `gate/<product>.jsonl`. The Halden suite
 covers E1–E10, the change-order examples, boundaries (day 30/31/61, exactly $250, R6, R7,
 final-sale defects) and an end-to-end run of the app against a fake world (approvals,
-duplicate events, 503s, a ticket that hides instructions). **[Friday]** the checks are
-written by an examiner model different from the builder, from the people's answers, and a
-mutation run (planted bugs) records which ones the checks catch.
+duplicate events, 503s, a ticket that hides instructions). For unknown clients the checks
+are written by the examiner role into `<workdir>/checks/<product>/`, a directory the
+builder's prompt never includes and the product repo never contains; rule coverage is
+recorded in `gate/coverage-<product>.jsonl`. After release, a mutation run plants single
+bugs in `rules.py` (flipped comparisons, bumped constants) and records which the checks
+catch in `gate/mutations-<product>.jsonl`.
 
 ## Deployment and the traffic channel [built]
 

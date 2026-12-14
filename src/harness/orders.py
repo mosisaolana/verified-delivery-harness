@@ -28,6 +28,8 @@ from pathlib import Path
 from typing import Any
 
 from . import discovery, modelcfg
+from .build_loop import BuildLoop, mutation_run
+from .llm import LLM
 from .deploy import Deployer
 from .gate import run_gate
 from .publish import Publisher
@@ -58,9 +60,9 @@ def git(repo: Path, *args: str) -> str:
 def choose_template(client: str, request_text: str, brief: Any) -> tuple[str, str | None]:
     """(template dir name, check suite). Refund/returns desks get the refund_desk template."""
     text = f"{client} {request_text} {json.dumps(brief) if not isinstance(brief, str) else brief}".lower()
-    if re.search(r"\b(refund|returns?|return policy)\b", text):
+    if re.search(r"\b(refund|returns?|return policy)\b", text) and "halden" in text:
         return "refund_desk", "halden"
-    return "generic_app", None
+    return "rule_app", None  # built by the build loop (needs a model; else generic_app)
 
 
 class OrderPipeline:
@@ -156,14 +158,21 @@ class OrderPipeline:
                            notes=f"{len(qa)} questions; template={template}")
 
         # ---- building
-        self._set(oid, "building", "mold", f"writing the mold ({template})")
-        t0 = time.time()
         repo = self.workdir / "products" / pid
-        commit, issue = await asyncio.to_thread(self._init_repo, repo, pid, run_id, o, template, qa)
-        pushed = await asyncio.to_thread(self.publisher.push, repo, pid)
-        self.records.stage(product_id=pid, order_id=oid, run_id=run_id, stage="implement", harness="template+mold",
-                           model=None, started=t0, outcome="ok", commit=commit,
-                           notes=f"templates/{template} configured from mold.json; issue {issue}; push {pushed}")
+        llm = LLM(json.loads(o["gateway_json"]) if o.get("gateway_json") else None)
+        if template == "rule_app" and not (world and llm.available):
+            template = "generic_app"
+        if template == "rule_app":
+            commit, issue, suite = await self._build_unknown(o, world, brief, qa, repo, llm)
+            pushed = await asyncio.to_thread(self.publisher.push, repo, pid)
+        else:
+            self._set(oid, "building", "mold", f"writing the mold ({template})")
+            t0 = time.time()
+            commit, issue = await asyncio.to_thread(self._init_repo, repo, pid, run_id, o, template, qa)
+            pushed = await asyncio.to_thread(self.publisher.push, repo, pid)
+            self.records.stage(product_id=pid, order_id=oid, run_id=run_id, stage="implement",
+                               harness="template+mold", model=None, started=t0, outcome="ok", commit=commit,
+                               notes=f"templates/{template} configured from mold.json; issue {issue}; push {pushed}")
 
         # ---- testing + deploying
         version = "v1"
@@ -208,6 +217,28 @@ class OrderPipeline:
                                                    "period": period, "unparsed": unparsed})
             mold_path.write_text(json.dumps(mold, indent=2) + "\n")
             notes = f"new period {period}; unparsed: {unparsed}"
+        unknown_app = (repo / "rules.py").exists() and (repo / "mold.json").exists() and not cfg_path.exists()
+        llm = LLM(json.loads((first or {}).get("gateway_json") or "null") if first else None)
+        if unknown_app and llm.available:
+            (repo / "CHANGES.md").open("a", encoding="utf-8").write(f"\n## {version} (order {oid})\n\n{o['request_text']}\n")
+            issue = await asyncio.to_thread(self.publisher.open_issue, repo, pid, f"Change order {oid} -> {version}",
+                                            f"Run {run_id}\n\n{o['request_text']}")
+            ctx = {"pid": pid, "oid": oid, "run_id": run_id}
+            loop = BuildLoop(llm, self.records, self.workdir)
+            mold = json.loads((repo / "mold.json").read_text())
+            mold = await loop.change_mold(ctx, mold, o["request_text"] or "", o["virtual_now"])
+            (repo / "mold.json").write_text(json.dumps(mold, indent=2) + "\n", encoding="utf-8")
+            git(repo, "add", "-A")
+            git(repo, "commit", "-m", f"{version}: mold for change order {oid} ({issue})\n\nIssue: {issue}\nRun: {run_id}")
+            suite = await loop.examine(ctx, mold)
+            tools = await world.list_tools() if world else []
+            commit = await self._implement_until_green(ctx, loop, mold, tools, repo, suite, issue, version)
+            notes = f"build loop; push {await asyncio.to_thread(self.publisher.push, repo, pid)}"
+            self.records.stage(product_id=pid, order_id=oid, run_id=run_id, stage="implement", harness="build_loop",
+                               model=None, started=t0, outcome="ok", commit=commit, notes=notes)
+            await self._gate_deploy_switch(o, pid, version, repo, commit, world_info, suite)
+            await self._finish_change(o, pid, version, commit, issue, world)
+            return
         (repo / "CHANGES.md").open("a", encoding="utf-8").write(f"\n## {version} (order {oid})\n\n{o['request_text']}\n")
         issue = await asyncio.to_thread(self.publisher.open_issue, repo, pid, f"Change order {oid} -> {version}",
                                         f"Run {run_id}\n\n{o['request_text']}")
@@ -219,7 +250,11 @@ class OrderPipeline:
                            model=None, started=t0, outcome="ok", commit=commit, notes=notes[:1000])
 
         await self._gate_deploy_switch(o, pid, version, repo, commit, world_info, suite)
+        await self._finish_change(o, pid, version, commit, issue, world)
 
+    async def _finish_change(self, o: dict[str, Any], pid: str, version: str, commit: str, issue: str,
+                             world: World | None) -> None:
+        oid, run_id = o["order_id"], o["run_id"]
         release = {"product_id": pid, "version": version, "repo_url": self.publisher.repo_url(pid),
                    "commit_sha": commit, "notes": f"change order {oid}; issue {issue}"}
         await asyncio.to_thread(self.publisher.close_issue, pid, issue, f"Live as {version} ({commit}) in run {run_id}.")
@@ -227,6 +262,88 @@ class OrderPipeline:
             await world.call("report_change_live", {"order_id": oid, "version": version, "commit_sha": commit})
         self.records.release({**release, "run_id": run_id, "order_id": oid, "kind": "change"})
         self.store.update_order(oid, state="live", stage="live", note=f"{version} live", release=release)
+
+    # ---- unknown client: the build loop ---------------------------------------
+    async def _build_unknown(self, o: dict[str, Any], world: World, brief: Any, qa: list[dict], repo: Path,
+                             llm: LLM) -> tuple[str, str, Path]:
+        oid, pid, run_id = o["order_id"], o["product_id"], o["run_id"]
+        ctx = {"pid": pid, "oid": oid, "run_id": run_id}
+        loop = BuildLoop(llm, self.records, self.workdir)
+
+        self._set(oid, "discovering", "follow-up", "asking follow-up questions")
+        for _round in range(2):
+            remaining = discovery.MAX_QUESTIONS - len(qa)
+            if remaining <= 0:
+                break
+            qs = await loop.followups(ctx, brief, qa, min(15, remaining))
+            if not qs:
+                break
+            roles = {p["person_id"]: p["role"] for p in discovery.people_of(brief)}
+            for q in qs:
+                try:
+                    ans = discovery.answer_text(await world.call("world_ask", {"person_id": q["person_id"],
+                                                                               "question": q["question"]}))
+                except Exception as e:  # noqa: BLE001
+                    ans = f"[no answer: {e}]"
+                entry = {"kind": "qa", "n": len(qa) + 1, "person_id": q["person_id"],
+                         "role": roles.get(q["person_id"], ""), "question": q["question"], "answer": ans,
+                         "asked_by": "analyst-followup"}
+                self.records.conversation(product_id=pid, order_id=oid, entry=entry)
+                qa.append(entry)
+
+        self._set(oid, "building", "analyse", "writing the mold")
+        tools = await world.list_tools()
+        mold = await loop.mold(ctx, brief, o.get("request_text") or "", qa, tools)
+        self._set(oid, "building", "examine", "examiner writing the checks")
+        suite = await loop.examine(ctx, mold)
+
+        await asyncio.to_thread(self.publisher.ensure_repo, pid, f"{o.get('client_name') or pid}: built by the harness")
+        if repo.exists():
+            shutil.rmtree(repo)
+        shutil.copytree(TEMPLATES / "rule_app", repo, ignore=shutil.ignore_patterns("__pycache__", "*.db*"))
+        (repo / "mold.json").write_text(json.dumps(mold, indent=2) + "\n", encoding="utf-8")
+        (repo / "REQUEST.md").write_text(f"# {o.get('client_name') or pid}\n\nOrder {oid} (run {run_id})\n\n"
+                                         f"{o.get('request_text')}\n", encoding="utf-8")
+        (repo / ".gitignore").write_text("__pycache__/\n*.db\n*.db-*\n")
+        subprocess.run(["git", "init", "-q", "-b", "main", str(repo)], check=True)
+        issue = self.publisher.open_issue(repo, pid, f"Build v1 for order {oid}",
+                                          f"Run {run_id}\n\nMold: mold.json ({len(mold.get('rules', []))} rules, "
+                                          f"{len(qa)} questions asked)")
+        git(repo, "add", "-A")
+        git(repo, "commit", "-m", f"mold for order {oid} ({issue})\n\nIssue: {issue}\nRun: {run_id}")
+        commit = await self._implement_until_green(ctx, loop, mold, tools, repo, suite, issue, "v1")
+        return commit, issue, suite
+
+    async def _implement_until_green(self, ctx: dict, loop: BuildLoop, mold: dict, tools: list[dict], repo: Path,
+                                     suite: Path, issue: str, version: str, attempts: int = 4) -> str:
+        oid, run_id, pid = ctx["oid"], ctx["run_id"], ctx["pid"]
+        feedback = ""
+        commit = git(repo, "rev-parse", "HEAD")
+        for n in range(1, attempts + 1):
+            self._set(oid, "building", "implement", f"builder attempt {n}")
+            await loop.implement(ctx, mold, tools, repo, feedback)
+            git(repo, "add", "-A")
+            git(repo, "commit", "--allow-empty", "-m",
+                f"{version}: builder attempt {n} ({issue})\n\nIssue: {issue}\nRun: {run_id}\nOrder: {oid}")
+            commit = git(repo, "rev-parse", "HEAD")
+            err = await asyncio.to_thread(loop.smoke, repo)
+            if err:
+                feedback = "The app does not import or config.json does not parse:\n" + err
+                self.records.stage(product_id=pid, order_id=oid, run_id=run_id, stage="evaluate", harness="smoke",
+                                   model=None, started=time.time(), outcome="fail", commit=commit, notes=err[-500:])
+                continue
+            probe = self.deployer.export_commit(repo, commit, pid, f"{version}-try{n}")
+            t0 = time.time()
+            res = await asyncio.to_thread(run_gate, self.records, pid, f"{version}-try{n}", probe, suite, 1)
+            self.records.stage(product_id=pid, order_id=oid, run_id=run_id, stage="evaluate", harness="examiner",
+                               model=None, started=t0, outcome="pass" if res["passed"] else "fail", commit=commit,
+                               notes=json.dumps(res.get("runs"))[:800])
+            if res["passed"]:
+                return commit
+            failing = sorted({f.split("::")[-1] for r in res.get("runs", []) for f in r.get("failures", [])})
+            # Names only: the builder learns which rules fail, never the expected values.
+            feedback = "These checks failed (names only): " + ", ".join(failing[:30])
+        return commit
 
     def _first_order(self, pid: str) -> dict[str, Any] | None:
         return self.store._one(
@@ -246,6 +363,10 @@ class OrderPipeline:
                            notes=json.dumps(gate)[:1000])
         if not gate["passed"]:
             raise RuntimeError(f"gate refused {version}: {json.dumps(gate)[:300]}")
+        if isinstance(suite, Path) and (app_dir / "rules.py").exists():
+            # Planted bugs: which ones do the checks catch? Runs in the background; never blocks the release.
+            asyncio.get_running_loop().create_task(asyncio.to_thread(
+                mutation_run, self.records, pid, version, app_dir, suite))
 
         self._set(oid, "deploying", "start", f"starting {version} beside the live version")
         t0 = time.time()

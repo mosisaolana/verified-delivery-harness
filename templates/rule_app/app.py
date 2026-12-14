@@ -1,0 +1,67 @@
+"""Frame for a generated app. The harness's builder writes rules.py and handler.py; this file is fixed.
+
+The frame owns: health, the /deliver endpoint, duplicate events (same event_id -> first result),
+per-entity locks, retries on service errors, and the answer format. handler.handle decides.
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import os
+from collections import defaultdict
+from pathlib import Path
+from typing import Any
+
+from fastapi import FastAPI
+from pydantic import BaseModel
+
+import handler
+from ctx import Ctx
+from state import State
+from worldapi import WorldAPI, WorldCallError
+
+HERE = Path(__file__).resolve().parent
+VERSION = os.environ.get("APP_VERSION", "dev")
+CONFIG = json.loads((HERE / "config.json").read_text()) if (HERE / "config.json").exists() else {}
+state = State(os.environ.get("APP_STATE_DB", str(HERE / "state.db")), VERSION)
+world = WorldAPI()
+locks: dict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
+log = logging.getLogger("app")
+app = FastAPI()
+
+
+class Delivery(BaseModel):
+    request_id: str
+    kind: str | None = None
+    virtual_now: str | None = None
+    payload: Any = None
+    product_id: str | None = None
+
+
+@app.get("/healthz")
+def healthz():
+    return {"ok": True, "version": VERSION}
+
+
+@app.post("/deliver")
+async def deliver(d: Delivery):
+    payload = d.payload if isinstance(d.payload, dict) else {"value": d.payload}
+    event_id = payload.get("event_id")
+    if event_id:
+        seen = state.seen_event(str(event_id))
+        if seen:
+            return {**seen, "summary": f"duplicate event {event_id}: nothing changed"}
+    entity = str(handler.entity_of(d.kind or "", payload) if hasattr(handler, "entity_of") else d.request_id)
+    ctx = Ctx(world, state, CONFIG, d.virtual_now, d.request_id)
+    async with locks[entity]:
+        try:
+            res = await handler.handle(d.kind or "", payload, ctx)
+        except WorldCallError as e:
+            log.exception("service error")
+            return {"status": "deferred", "summary": f"service error, will retry: {str(e)[:200]}"}
+    status = res.get("status") if res.get("status") in ("handled", "deferred", "rejected") else "handled"
+    out = {"status": status, "summary": str(res.get("summary", ""))[:2000]}
+    if event_id:
+        state.record_event(str(event_id), out)
+    return out
