@@ -1,20 +1,28 @@
 """Relay transport: the harness connects OUT to Sim Hours instead of being called on a public URL.
 
-Use it when Sim Hours cannot reach your https address (for example an ngrok tunnel it does not call).
-Register a second endpoint in Sim Hours with transport Relay; it shows a relay key (swrelay.v1.<agent>.<token>)
-once and the relay MCP address. Put both in .env:
+Register an endpoint in Sim Hours with transport Relay; it shows a relay key (swrelay.v1.<agent>.<token>) once.
+Put these in .env (one per line, nothing else on the line):
 
-    SIMHOURS_RELAY_URL=https://<sim hours host>/api/mcp/relay
+    SIMHOURS_RELAY_URL=https://simhours.10academy.org/api/mcp/relay
     SIMHOURS_RELAY_KEY=swrelay.v1....            (never commit or paste it)
 
 Then, with the harness running on this machine (python -m harness), run in a second window:
 
     python scripts/relay.py --probe     # prints the relay's tools and their inputs (no key printed)
-    python scripts/relay.py             # the loop: take the next call, run it on the local harness, reply, ack
+    python scripts/relay.py             # the loop
 
-Each relayed call is passed to the local front door (http://127.0.0.1:$PORT/mcp) exactly as an https call
-would arrive, signed locally with HARNESS_SECRET, so describe / submit_order / order_status / deliver go
-through the same code, ledger and idempotency as on the https path. Nothing here decides anything.
+The relay's protocol (swan-relay 0.47, read with --probe on 2026-12-15):
+  endpoint_inbox_next {wait_s<=25} -> item or null:
+      {message_id, run_id, kind: call|webhook|probe|health, tool + args (call, health),
+       type + webhook_id + body (webhook), request (probe), deadline}
+  endpoint_inbox_ack {message_id}        -> not handed out again before its deadline (else again after 30 s)
+  endpoint_reply {message_id, output: {..}} or {message_id, error: {code, message}}; the first answer wins.
+  The same message_id may come again: answer it once.
+
+Each call / health item is passed to the local front door (http://127.0.0.1:$PORT/mcp) exactly as an https call
+would arrive, signed locally with HARNESS_SECRET and carrying `webhook-id: <message_id>`, so describe /
+submit_order / order_status / deliver go through the same code, ledger and idempotency (a repeated message_id
+gets the first answer). Nothing here decides anything.
 """
 from __future__ import annotations
 
@@ -33,25 +41,48 @@ sys.path.insert(0, str(ROOT / "src"))
 import httpx  # noqa: E402
 
 from harness.auth import sign  # noqa: E402
-from harness.server import load_dotenv  # noqa: E402
 
-ID_KEYS = ("delivery_id", "message_id", "item_id", "call_id", "inbox_id", "relay_id", "id")
+DEFAULT_RELAY_URL = "https://simhours.10academy.org/api/mcp/relay"
 
 
 def log(msg: str) -> None:
     print(f"[{time.strftime('%H:%M:%S')}] {msg}", flush=True)
 
 
-def _pick(tools: dict, *words: str, avoid: tuple[str, ...] = ()) -> str | None:
-    for w in words:
-        for name in tools:
-            if w in name and not any(a in name for a in avoid):
-                return name
-    return None
+def load_env(path: Path) -> dict[str, str]:
+    """KEY=VALUE lines of .env, tolerant of a Notepad BOM, CRLF, quotes and `export`. Shell variables win."""
+    found: dict[str, str] = {}
+    if path.exists():
+        for line in path.read_text(encoding="utf-8-sig").splitlines():
+            line = line.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            k, _, v = line.partition("=")
+            k = k.strip().removeprefix("export ").strip()
+            found[k] = v.strip().strip('"').strip("'")
+    for k, v in found.items():
+        if not os.environ.get(k):
+            os.environ[k] = v
+    return found
+
+
+def relay_settings() -> tuple[str, str]:
+    env_file = ROOT / ".env"
+    load_env(env_file)
+    url = os.environ.get("SIMHOURS_RELAY_URL", "").strip() or DEFAULT_RELAY_URL
+    key = os.environ.get("SIMHOURS_RELAY_KEY", "").strip()
+    if not url.startswith(("https://", "http://")) or " " in url or '"' in url:
+        raise SystemExit(f"SIMHOURS_RELAY_URL in {env_file} is not a URL: {url[:80]!r}\n"
+                         f"Make that line exactly: SIMHOURS_RELAY_URL={DEFAULT_RELAY_URL}")
+    if not key.startswith("swrelay."):
+        raise SystemExit(f"SIMHOURS_RELAY_KEY in {env_file} is missing or does not start with 'swrelay.' "
+                         "(paste the relay key Sim Hours showed at registration; never share it)")
+    print(f"relay URL: {url}   key: swrelay.…{key[-4:]}   (.env: {env_file})", flush=True)
+    return url, key
 
 
 def _content(result) -> Any:
-    """A tool result as data: structured content if given, else the JSON (or text) of its text parts."""
+    """A relay tool result as data: structured content if given, else the JSON (or text) of its text parts."""
     sc = getattr(result, "structuredContent", None)
     if sc is not None:
         return sc.get("result", sc) if isinstance(sc, dict) and set(sc) == {"result"} else sc
@@ -65,192 +96,151 @@ def _content(result) -> Any:
         return joined
 
 
-def _items(got: Any) -> list[dict]:
-    if not got:
-        return []
-    if isinstance(got, list):
-        return [g for g in got if isinstance(g, dict)]
-    if isinstance(got, dict):
-        for k in ("items", "messages", "calls", "deliveries"):
-            if isinstance(got.get(k), list):
-                return [g for g in got[k] if isinstance(g, dict)]
-        for k in ("item", "message", "call", "delivery"):
-            if k in got:
-                return [got[k]] if isinstance(got[k], dict) else []
-        if got.get("empty") or got.get("none") or got.get("status") in ("empty", "idle", "timeout"):
-            return []
-        return [got]
-    return []
+def _item(got: Any) -> dict | None:
+    if isinstance(got, dict) and "item" in got:
+        got = got["item"]
+    return got if isinstance(got, dict) and got.get("message_id") else None
 
 
-def _item_id(item: dict) -> tuple[str, Any] | tuple[None, None]:
-    for k in ID_KEYS:
-        if item.get(k) is not None:
-            return k, item[k]
-    return None, None
-
-
-def to_jsonrpc(item: dict) -> dict | None:
-    """The call inside a relay item, as the JSON-RPC body an https call would have carried."""
-    for k in ("request", "body", "jsonrpc_request", "payload", "rpc"):
-        v = item.get(k)
-        if isinstance(v, str):
-            try:
-                v = json.loads(v)
-            except ValueError:
-                continue
-        if isinstance(v, dict) and "method" in v:
-            return v
-    if "method" in item and "jsonrpc" in item:
-        return item
-    tool = item.get("tool") or item.get("tool_name") or item.get("name")
-    args = item.get("arguments") if item.get("arguments") is not None else item.get("args", item.get("input"))
-    if isinstance(tool, str):
-        return {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": tool, "arguments": args or {}}}
-    return None
-
-
-async def run_local(client: httpx.AsyncClient, url: str, secret: str, rpc: dict) -> dict:
-    body = json.dumps(rpc).encode()
+async def post_local(http: httpx.AsyncClient, url: str, secret: str, body: bytes, wid: str | None) -> httpx.Response:
     headers = {"content-type": "application/json", "accept": "application/json, text/event-stream"}
+    if wid:
+        headers["webhook-id"] = wid  # the front door answers a repeated id with its first answer
     if secret:
         headers["authorization"] = f"Bearer {secret}"
         headers["x-simhours-signature"] = sign(secret, body)
-    try:
-        r = await client.post(url, content=body, headers=headers)
-    except httpx.HTTPError as e:
-        return {"jsonrpc": "2.0", "id": rpc.get("id"), "error": {"code": -32603,
-                "message": f"the harness at {url} did not answer ({e!r}); is python -m harness running?"}}
-    try:
-        return r.json()
-    except ValueError:
-        return {"jsonrpc": "2.0", "id": rpc.get("id"), "error": {"code": -32603,
-                                                               "message": f"local HTTP {r.status_code}: {r.text[:300]}"}}
+    return await http.post(url, content=body, headers=headers)
 
 
-def _tool_result(resp: dict) -> Any:
-    """What a tools/call answered, as data (structured content, else the JSON of its text)."""
-    res = resp.get("result")
-    if not isinstance(res, dict):
-        return resp.get("error") and {"error": resp["error"]}
-    if res.get("structuredContent") is not None:
-        sc = res["structuredContent"]
-        return sc.get("result", sc) if isinstance(sc, dict) and set(sc) == {"result"} else sc
-    texts = [c.get("text", "") for c in res.get("content") or [] if c.get("type") == "text"]
-    try:
-        return json.loads("\n".join(texts))
-    except ValueError:
-        return "\n".join(texts)
+def tool_output(resp: dict) -> tuple[dict | None, dict | None]:
+    """(output, error) for endpoint_reply from the front door's JSON-RPC answer to a tools/call."""
+    if "error" in resp:
+        e = resp["error"] or {}
+        return None, {"code": "tool_error", "message": str(e.get("message", e) if isinstance(e, dict) else e)[:500]}
+    res = resp.get("result") or {}
+    if res.get("isError"):
+        texts = " ".join(c.get("text", "") for c in res.get("content") or [] if c.get("type") == "text")
+        return None, {"code": "tool_error", "message": texts[:500] or "tool failed"}
+    out = res.get("structuredContent")
+    if out is None:
+        texts = "\n".join(c.get("text", "") for c in res.get("content") or [] if c.get("type") == "text")
+        try:
+            out = json.loads(texts)
+        except ValueError:
+            out = {"text": texts}
+    if isinstance(out, dict) and set(out) == {"result"} and isinstance(out["result"], dict):
+        out = out["result"]
+    return (out if isinstance(out, dict) else {"result": out}), None
 
 
-def reply_args(schema: dict, id_key: str | None, id_val: Any, rpc: dict, resp: dict) -> dict:
-    props = (schema or {}).get("properties", {})
-    args: dict[str, Any] = {}
-    for k in props:
-        if k in ID_KEYS and id_val is not None:
-            args[k] = id_val
-    if id_key and id_key in props:
-        args[id_key] = id_val
-    if "response" in props:
-        args["response"] = resp
-    elif "body" in props:
-        args["body"] = resp
-    elif "jsonrpc_response" in props:
-        args["jsonrpc_response"] = resp
-    if "result" in props:
-        args["result"] = _tool_result(resp) if rpc.get("method") == "tools/call" else resp.get("result")
-    if "error" in props and resp.get("error"):
-        args["error"] = resp["error"]
-    if "ok" in props:
-        args["ok"] = "error" not in resp
-    if not args or set(args) <= set(ID_KEYS):
-        args.setdefault("response", resp)
-    return args
+async def handle(item: dict, http: httpx.AsyncClient, local: str, secret: str) -> tuple[dict | None, dict | None]:
+    kind, mid = item.get("kind"), item["message_id"]
+    if kind in ("call", "health"):
+        tool = item.get("tool") or "describe"
+        rpc = {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+               "params": {"name": tool, "arguments": item.get("args") or {}}}
+        try:
+            r = await post_local(http, local, secret, json.dumps(rpc).encode(), mid)
+            resp = r.json()
+        except (httpx.HTTPError, ValueError) as e:
+            return None, {"code": "harness_unreachable",
+                          "message": f"local front door {local} did not answer: {e!r}"[:500]}
+        return tool_output(resp)
+    if kind == "probe":
+        req = item.get("request") or {}
+        method = str(req.get("method") or "POST").upper()
+        path = str(req.get("path") or "/mcp")
+        body = req.get("body")
+        raw = body.encode() if isinstance(body, str) else json.dumps(body if body is not None else {}).encode()
+        base = local.rsplit("/mcp", 1)[0]
+        try:
+            if method == "POST" and path.rstrip("/").endswith("/mcp"):
+                r = await post_local(http, base + "/mcp", secret, raw, None)
+            else:
+                r = await http.request(method, base + (path if path.startswith("/") else "/" + path))
+        except httpx.HTTPError as e:
+            return None, {"code": "harness_unreachable", "message": repr(e)[:500]}
+        try:
+            rbody: Any = r.json()
+        except ValueError:
+            rbody = r.text
+        return {"status": r.status_code, "body": rbody}, None
+    if kind == "webhook":
+        rec = ROOT / ".work" / "relay_webhooks.jsonl"
+        rec.parent.mkdir(parents=True, exist_ok=True)
+        with rec.open("a", encoding="utf-8") as f:
+            f.write(json.dumps({"ts": time.time(), "message_id": mid, "run_id": item.get("run_id"),
+                                "type": item.get("type"), "webhook_id": item.get("webhook_id"),
+                                "body": item.get("body")}, default=str) + "\n")
+        return {}, None
+    return None, {"code": "unknown_kind", "message": f"kind {kind!r} is not handled by this harness"}
 
 
 async def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--probe", action="store_true", help="print the relay's tools and exit")
-    ap.add_argument("--once", action="store_true", help="handle at most one call, then exit")
-    ap.add_argument("--wait", type=int, default=25, help="seconds to wait for a call per poll, if the relay allows")
+    ap.add_argument("--once", action="store_true", help="handle at most one item, then exit")
+    ap.add_argument("--wait", type=float, default=20, help="long-poll seconds (at most 25)")
     a = ap.parse_args()
-    load_dotenv()
-    url, key = os.environ.get("SIMHOURS_RELAY_URL", ""), os.environ.get("SIMHOURS_RELAY_KEY", "")
-    if not url or not key:
-        print("Set SIMHOURS_RELAY_URL and SIMHOURS_RELAY_KEY in .env (see the top of this file).")
-        return 2
+    url, key = relay_settings()
     local = f"http://127.0.0.1:{os.environ.get('PORT', '8000')}/mcp"
     secret = os.environ.get("HARNESS_SECRET", "")
 
     from mcp import ClientSession
     from mcp.client.streamable_http import streamablehttp_client
 
-    async with streamablehttp_client(url, headers={"Authorization": f"Bearer {key}"}) as (r, w, _):
-        async with ClientSession(r, w) as s:
-            init = await s.initialize()
-            tools = {t.name: t for t in (await s.list_tools()).tools}
+    seen: dict[str, tuple[dict | None, dict | None]] = {}  # message_id -> the answer we sent (answer once)
+    while True:  # reconnect if the relay connection drops
+        try:
+            async with streamablehttp_client(url, headers={"Authorization": f"Bearer {key}"}) as (r, w, _):
+                async with ClientSession(r, w) as s:
+                    init = await s.initialize()
+                    if a.probe:
+                        print(f"relay server: {init.serverInfo.name} {init.serverInfo.version}")
+                        if getattr(init, "instructions", None):
+                            print("instructions:\n" + init.instructions)
+                        for t in (await s.list_tools()).tools:
+                            print(f"\n== {t.name}\n{(t.description or '').strip()}\ninput: {json.dumps(t.inputSchema)}")
+                        return 0
+                    log(f"relay connected ({init.serverInfo.name} {init.serverInfo.version}); "
+                        f"local front door {local}; waiting for Sim Hours")
+                    async with httpx.AsyncClient(timeout=180, trust_env=False) as http:
+                        while True:
+                            item = _item(_content(await s.call_tool("endpoint_inbox_next",
+                                                                    {"wait_s": min(a.wait, 25)})))
+                            if item is None:
+                                continue
+                            mid, kind = item["message_id"], item.get("kind")
+                            what = item.get("tool") or item.get("type") or kind
+                            if mid in seen:
+                                log(f"{kind} {what} {mid}: repeated; answering with the first answer")
+                                output, error = seen[mid]
+                            else:
+                                try:
+                                    await s.call_tool("endpoint_inbox_ack", {"message_id": mid})
+                                except Exception as e:  # noqa: BLE001 - the work still gets answered
+                                    log(f"ack {mid} failed: {e!r}")
+                                t0 = time.time()
+                                output, error = await handle(item, http, local, secret)
+                                seen[mid] = (output, error)
+                                log(f"{kind} {what} {mid}: {'error ' + error['code'] if error else 'ok'} "
+                                    f"in {time.time() - t0:.1f}s")
+                            args = {"message_id": mid, **({"error": error} if error else {"output": output})}
+                            rr = _content(await s.call_tool("endpoint_reply", args))
+                            status = rr.get("status") if isinstance(rr, dict) else rr
+                            if status not in ("accepted", "duplicate"):
+                                log(f"   reply {mid}: relay said {str(rr)[:200]}")
+                            if a.once:
+                                return 0
+        except KeyboardInterrupt:
+            raise
+        except SystemExit:
+            raise
+        except Exception as e:  # noqa: BLE001 - keep serving: log, wait, reconnect
             if a.probe:
-                print(f"relay server: {init.serverInfo.name} {init.serverInfo.version}")
-                if getattr(init, "instructions", None):
-                    print("instructions:\n" + init.instructions)
-                for t in tools.values():
-                    print(f"\n== {t.name}\n{(t.description or '').strip()}\ninput: {json.dumps(t.inputSchema)}")
-                return 0
-            nxt = _pick(tools, "inbox_next", "next", "poll", "receive", "pull")
-            ack = _pick(tools, "inbox_ack", "ack")
-            rep = _pick(tools, "reply", "respond", "answer", "result", avoid=("ack",))
-            if not nxt or not rep:
-                print(f"Could not find the relay's next/reply tools in {sorted(tools)}. "
-                      "Run with --probe and send the output (it holds no key).")
-                return 3
-            log(f"relay connected ({init.serverInfo.name}); tools next={nxt} reply={rep} ack={ack}; "
-                f"local front door {local}")
-            nprops = (tools[nxt].inputSchema or {}).get("properties", {})
-            nargs = {k: a.wait for k in nprops if k in ("wait_s", "wait", "timeout_s", "timeout", "wait_seconds")}
-            if "max" in nprops:
-                nargs["max"] = 1
-            async with httpx.AsyncClient(timeout=180) as http:
-                while True:
-                    try:
-                        got = _content(await s.call_tool(nxt, nargs))
-                    except Exception as e:  # noqa: BLE001 - keep the loop alive; the relay redelivers unacked calls
-                        log(f"poll failed: {e!r}; retrying in 3 s")
-                        await asyncio.sleep(3)
-                        continue
-                    items = _items(got)
-                    if not items:
-                        if not any(k in nargs for k in ("wait_s", "wait", "timeout_s", "timeout", "wait_seconds")):
-                            await asyncio.sleep(1)
-                        continue
-                    for item in items:
-                        id_key, id_val = _item_id(item)
-                        rpc = to_jsonrpc(item)
-                        if rpc is None:
-                            log(f"!! a relay item I can't read (keys {sorted(item)}); not acked. "
-                                "Send this line to Claude.")
-                            await asyncio.sleep(5)
-                            continue
-                        what = rpc.get("params", {}).get("name") or rpc.get("method")
-                        t0 = time.time()
-                        resp = await run_local(http, local, secret, rpc)
-                        args = reply_args(tools[rep].inputSchema, id_key, id_val, rpc, resp)
-                        try:
-                            rr = _content(await s.call_tool(rep, args))
-                        except Exception as e:  # noqa: BLE001
-                            log(f"!! reply for {what} {id_val} failed: {e!r}")
-                            continue
-                        if ack and ack != rep:
-                            aprops = (tools[ack].inputSchema or {}).get("properties", {})
-                            aargs = {k: id_val for k in aprops if k in ID_KEYS}
-                            try:
-                                await s.call_tool(ack, aargs)
-                            except Exception as e:  # noqa: BLE001
-                                log(f"ack for {id_val} failed: {e!r}")
-                        status = "error" if "error" in resp or (isinstance(rr, dict) and rr.get("error")) else "ok"
-                        log(f"{what} {id_val}: {status} in {time.time() - t0:.1f}s"
-                            + (f" (relay said {str(rr)[:200]})" if status != "ok" else ""))
-                        if a.once:
-                            return 0
+                raise
+            log(f"relay connection lost ({e!r:.200}); reconnecting in 3 s")
+            await asyncio.sleep(3)
 
 
 if __name__ == "__main__":

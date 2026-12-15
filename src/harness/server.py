@@ -17,7 +17,9 @@ from mcp.server.fastmcp import FastMCP
 from mcp.server.transport_security import TransportSecuritySettings
 
 from . import __version__
-from .auth import verify
+import asyncio
+
+from .auth import verify_any
 from .deploy import Deployer
 from .orders import OrderPipeline
 from .records import Records
@@ -68,8 +70,9 @@ def _bootstrap_allowed(body: bytes) -> bool:
 class SimHoursAuth:
     """Pure ASGI middleware: read the raw body, verify headers, then replay the body downstream."""
 
-    def __init__(self, app, settings: Settings):
-        self.app, self.settings = app, settings
+    def __init__(self, app, settings: Settings, store: Store | None = None):
+        self.app, self.settings, self.store = app, settings, store
+        self._inflight: dict[str, asyncio.Lock] = {}
 
     async def __call__(self, scope, receive, send):
         if scope["type"] != "http":
@@ -86,8 +89,7 @@ class SimHoursAuth:
         headers = {k.decode().lower(): v.decode() for k, v in scope["headers"]}
 
         if self.settings.secret:
-            v = verify(self.settings.secret, headers.get("authorization"),
-                       headers.get("x-simhours-signature"), body)
+            v = verify_any(self.settings.secret, headers, body)
             if not v.ok:
                 log.warning("rejected call: %s", v.reason)
                 return await _json(send, 401, {"error": "unauthorized", "reason": v.reason})
@@ -95,6 +97,44 @@ class SimHoursAuth:
             return await _json(send, 401, {"error": "unauthorized",
                                            "reason": "HARNESS_SECRET not set; only describe is served"})
 
+        tool = _retry_safe_tool(body)
+        wid = headers.get("webhook-id")
+        if wid and tool and self.store is not None:
+            return await self._once(wid, tool, body, scope, receive, send)
+        return await self._pass(body, scope, receive, send)
+
+    async def _once(self, wid: str, tool: str, body: bytes, scope, receive, send):
+        """A retry of deliver / submit_order re-sends the same webhook-id with a new timestamp and signature.
+        Act once: the first answer is stored and returned again (with the retry's JSON-RPC id)."""
+        lock = self._inflight.setdefault(wid, asyncio.Lock())
+        async with lock:  # a retry that arrives while the first call still runs waits for its answer
+            prev = self.store.webhook_reply(wid)
+            if prev:
+                log.info("webhook-id %s repeated (%s): returning the first answer", wid, tool)
+                return await _json(send, 200, _with_id(json.loads(prev["body"]), body))
+            status, headers_out, chunks = 0, [], []
+
+            async def capture(msg):
+                nonlocal status, headers_out
+                if msg["type"] == "http.response.start":
+                    status, headers_out = msg["status"], msg.get("headers", [])
+                elif msg["type"] == "http.response.body":
+                    chunks.append(msg.get("body", b""))
+
+            await self._pass(body, scope, receive, capture)
+            data = b"".join(chunks)
+            if status == 200:
+                try:
+                    answer = json.loads(data)
+                    if isinstance(answer, dict) and "result" in answer:
+                        self.store.save_webhook_reply(wid, tool, json.dumps(answer))
+                except ValueError:
+                    pass
+            await send({"type": "http.response.start", "status": status or 500, "headers": headers_out})
+            await send({"type": "http.response.body", "body": data})
+        self._inflight.pop(wid, None)
+
+    async def _pass(self, body: bytes, scope, receive, send):
         sent = False
 
         async def replay():
@@ -105,6 +145,29 @@ class SimHoursAuth:
             return await receive()
 
         return await self.app(scope, replay, send)
+
+
+RETRY_SAFE_TOOLS = {"deliver", "submit_order"}
+
+
+def _retry_safe_tool(body: bytes) -> str | None:
+    """The tool name when this body is one tools/call of deliver or submit_order."""
+    try:
+        msg = json.loads(body or b"{}")
+    except ValueError:
+        return None
+    if isinstance(msg, dict) and msg.get("method") == "tools/call":
+        name = (msg.get("params") or {}).get("name")
+        return name if name in RETRY_SAFE_TOOLS else None
+    return None
+
+
+def _with_id(answer: dict, body: bytes) -> dict:
+    try:
+        rid = json.loads(body).get("id")
+    except (ValueError, AttributeError):
+        return answer
+    return {**answer, "id": rid}
 
 
 async def _json(send, status: int, obj: dict[str, Any]) -> None:
@@ -177,7 +240,7 @@ def build_app(settings: Settings | None = None):
 
     import atexit
     atexit.register(deployer.stop_all)  # Ctrl+C: stop the product apps too (they are separate processes)
-    app = SimHoursAuth(mcp.streamable_http_app(), settings)
+    app = SimHoursAuth(mcp.streamable_http_app(), settings, store)
     app.state = {"store": store, "deployer": deployer, "traffic": traffic, "pipeline": pipeline}
     return app
 

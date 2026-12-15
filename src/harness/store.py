@@ -49,6 +49,13 @@ CREATE TABLE IF NOT EXISTS products (
     run_id        TEXT,
     updated_at    REAL NOT NULL
 );
+CREATE TABLE IF NOT EXISTS webhook_replies (
+    webhook_id  TEXT PRIMARY KEY,         -- Sim Hours' message id; a retry re-sends the same one
+    tool        TEXT,
+    body        TEXT NOT NULL,            -- the first JSON-RPC answer, returned again on a retry
+    created_at  REAL NOT NULL,
+    repeats     INTEGER NOT NULL DEFAULT 0
+);
 CREATE TABLE IF NOT EXISTS deliveries (
     request_id        TEXT PRIMARY KEY,   -- idempotency key of the traffic channel
     product_id        TEXT,
@@ -89,6 +96,18 @@ class Store:
     def _exec(self, sql: str, args: tuple = ()) -> int:
         with self._lock:
             return self._db.execute(sql, args).rowcount
+
+    # ---- webhook retries ----------------------------------------------
+    def webhook_reply(self, webhook_id: str) -> dict[str, Any] | None:
+        row = self._one("SELECT * FROM webhook_replies WHERE webhook_id=?", (webhook_id,))
+        if row:
+            self._exec("UPDATE webhook_replies SET repeats=repeats+1 WHERE webhook_id=?", (webhook_id,))
+        return row
+
+    def save_webhook_reply(self, webhook_id: str, tool: str, body: str) -> None:
+        import time
+        self._exec("INSERT OR IGNORE INTO webhook_replies(webhook_id, tool, body, created_at) VALUES (?,?,?,?)",
+                   (webhook_id, tool, body, time.time()))
 
     # ---- orders --------------------------------------------------------
     def insert_order_if_new(self, o: dict[str, Any]) -> bool:
