@@ -167,7 +167,15 @@ class WorldAPI:
             try:
                 res = await asyncio.wait_for(
                     sh.session.list_tools() if list_only else sh.session.call_tool(tool, args or {}), 40)
-            except Exception as e:  # noqa: BLE001 - incl. McpError "Session terminated": drop it, go fresh
+            except McpError as e:
+                msg = str(e).lower()
+                if not any(w in msg for w in ("session terminated", "connection closed", "session not found",
+                                              "not found", "closed")):
+                    raise WorldCallError(str(e)) from e  # a refusal of the call itself: do not send it twice
+                log.warning("world session ended (%r); using a fresh session", e)
+                self._drop(sh)
+                res = None
+            except Exception as e:  # noqa: BLE001 - transport trouble: drop the session, go fresh
                 log.warning("world session call %s failed (%r); using a fresh session", tool or "list", e)
                 self._drop(sh)
                 res = None

@@ -122,18 +122,26 @@ class TrafficChannel:
             if status == "deferred" and out.get("retry"):
                 # The app hit a passing service error (or cannot read a decision yet): hand it the same
                 # delivery again in the background until it finishes. Its actions are idempotent.
-                asyncio.get_running_loop().create_task(self._retry_later(args))
+                self._spawn(self._retry_later(args))
             return self._answer(request_id, status, version, str(out.get("summary", ""))[:2000])
         except (httpx.HTTPError, json.JSONDecodeError) as e:
             log.exception("delivery %s failed on %s", request_id, version)
             # Deferred, not rejected: we keep retrying in the background on the live version.
             # Safe because every side effect in the app carries an idempotency key.
-            asyncio.get_running_loop().create_task(self._retry_later(args))
+            self._spawn(self._retry_later(args))
             return self._answer(request_id, "deferred", version, f"app error, retrying: {type(e).__name__}")
         finally:
             running.inflight -= 1
             if running.inflight == 0:
                 running.idle.set()
+
+    def _spawn(self, coro) -> None:
+        """Background work with a kept reference (asyncio holds tasks only weakly)."""
+        if not hasattr(self, "_bg"):
+            self._bg: set[asyncio.Task] = set()
+        t = asyncio.get_running_loop().create_task(coro)
+        self._bg.add(t)
+        t.add_done_callback(self._bg.discard)
 
     async def _retry_later(self, args: dict[str, Any], delays: tuple[float, ...] = (5, 10, 20, 40, 80)) -> None:
         for d in delays:
@@ -155,6 +163,9 @@ class TrafficChannel:
                 return
             except (httpx.HTTPError, json.JSONDecodeError):
                 log.warning("retry of %s failed", args["request_id"])
+        log.warning("gave up retrying %s after %d tries", args["request_id"], len(delays))
+        self.store.finish_delivery(args["request_id"], "deferred", self.live_version(args.get("product_id")),
+                                   f"gave up after {len(delays)} background retries")
 
     @staticmethod
     def _answer(request_id: str, status: str, version: str | None, summary: str) -> dict[str, Any]:

@@ -308,7 +308,7 @@ def parse_refund_change(text: str, virtual_now: str | None, name: str) -> tuple[
     year = int((virtual_now or "2026")[:4])
     period: dict[str, Any] = {"name": name, "effective_from": virtual_now}
     understood: set[int] = set()
-    sentences = [s.strip() for s in re.split(r"(?<=[.!?;])\s+", text) if s.strip()]
+    sentences = [s.strip() for s in re.split(r"(?<=[.!?])\s+", text) if s.strip()]
     for i, s in enumerate(sentences):
         low = s.lower()
         ds = _dates(low)
@@ -319,27 +319,43 @@ def parse_refund_change(text: str, virtual_now: str | None, name: str) -> tuple[
             period["holiday"] = {"delivered_from": f"{year}-{m1:02d}-{d1:02d}",
                                  "delivered_to": f"{y2}-{m2:02d}-{d2:02d}", "window_days": days[0]}
             understood.add(i)
-        elif not ds and not re.search(r"\blate\b|store credit", low):
-            m = (re.search(r"(?:refund|return) window[^.;]*?(\d{1,3})[- ]days?", low)
-                 or re.search(r"(\d{1,3})[- ]days?[^.;]*?(?:for a full refund|refund window|return window)", low)
-                 or re.search(r"full refund[^.;]*?within (\d{1,3}) days", low))
-            if m:
-                period["refund_window_days"] = int(m.group(1))
-                understood.add(i)
+        elif not ds:
+            # Clause by clause, so "a full refund within 45 days, and store credit after that" still sets 45,
+            # while a clause about late returns / store credit never sets the full-refund window.
+            for cl in re.split(r",\s*(?:and|but|while)\s+|;|,\s*then\s+", low):
+                if re.search(r"\blate\b|store credit", cl):
+                    continue
+                to = re.search(r"(?:refund|return) window[^.;]*?\bto (\d{1,3})[- ]days?", cl)
+                m = (to or re.search(r"(?:refund|return) window[^.;]*?(\d{1,3})[- ]days?", cl)
+                     or re.search(r"(\d{1,3})[- ]days?[^.;]*?(?:for a full refund|refund window|return window)", cl)
+                     or re.search(r"full refund[^.;]*?within (\d{1,3}) days", cl))
+                if m:
+                    period["refund_window_days"] = int(m.group(1))
+                    understood.add(i)
         m = (re.search(r"(\d+(?:\.\d+)?)\s*%\s*(?:bonus|extra|more|on top|uplift|top-up)", low)
              or re.search(r"bonus of (\d+(?:\.\d+)?)\s*%", low))
         if m and "credit" in low:
             v = float(m.group(1))
             period["credit_bonus_pct"] = int(v) if v.is_integer() else v
             understood.add(i)
-        if "approv" in low and _dollars(s):
-            # The NEW limit: the amount after "to"/"now"/"above"/"over"/..., not an old one in brackets.
-            m = re.search(r"(?:\bto|\bnow(?: is)?|above|over|more than|exceeding|greater than|at)\s+\$\s*"
-                          r"(\d[\d,]*(?:\.\d\d)?)", low)
-            period["approval_limit"] = f"{float(m.group(1).replace(',', '')):.2f}" if m else _dollars(s)[0]
+        clauses = [c for c in re.split(r",\s*(?:and|but|while)\s+|;\s*|\s+and\s+(?=the\s)", low) if c]
+        ap = [c for c in clauses if "approv" in c and _dollars(c)]
+        if ap or ("approv" in low and _dollars(low) and len(clauses) == 1):
+            cl = " ".join(ap) if ap else low
+            if ap and len(ap) == 1:
+                # "...; we are raising that to $750" belongs to the approval clause before it
+                k = clauses.index(ap[0])
+                if k + 1 < len(clauses) and "approv" not in clauses[k + 1] and re.search(
+                        r"\b(?:raising|lowering|changing|moving|that)\b[^$]*\bto\s*\$", clauses[k + 1]):
+                    cl = ap[0] + " " + clauses[k + 1]
+            num = r"\$\s*(\d[\d,]*(?:\.\d\d)?)"
+            hits = list(re.finditer(rf"\b(?:above|over|more than|exceeding|greater than|at)\s+{num}", cl))
+            m = re.search(rf"(?:\bto|\bnow(?: is)?|->|→)\s*{num}", cl) or (hits[-1] if hits else None)
+            period["approval_limit"] = f"{float(m.group(1).replace(',', '')):.2f}" if m else _dollars(cl)[-1]
             understood.add(i)
-        if "label" in low and "fee" in low and _dollars(s):
-            period["label_fee"] = _dollars(s)[-1]
+        lf = [c for c in clauses if "label" in c and "fee" in c and _dollars(c)]
+        if lf:
+            period["label_fee"] = _dollars(lf[0])[-1]
             understood.add(i)
         m = re.search(r"(?:late returns?|store credit or (?:an )?exchange)[^.]*?(?:until|up to|through|to) day (\d+)", low) \
             or re.search(r"late[^.]*?(\d+) days", low)

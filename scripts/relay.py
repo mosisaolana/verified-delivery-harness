@@ -258,7 +258,8 @@ async def main() -> int:
                                 else:
                                     t0 = time.time()
                                     output, error = await handle(item, http, local, secret)
-                                    seen[mid] = (output, error)
+                                    if not (error and error.get("code") in ("not_ready", "harness_unreachable")):
+                                        seen[mid] = (output, error)  # a not-ready answer must be asked again
                                     log(f"{kind} {what} {mid}: {'error ' + error['code'] if error else 'ok'} "
                                         f"in {time.time() - t0:.1f}s")
                                     if error:  # names only, never values: enough to see a shape mismatch

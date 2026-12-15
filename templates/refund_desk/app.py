@@ -80,7 +80,7 @@ async def deliver(d: Delivery):
             return await on_approval(payload, d.virtual_now)
         if kind.startswith("refund"):
             return await on_settled(payload, kind)
-        if kind.startswith("ticket") or "ticket_id" in payload or "ticket" in payload:
+        if kind.startswith("ticket") or (not kind and ("ticket_id" in payload or "ticket" in payload)):
             return await on_ticket(payload, d.virtual_now)
         return {"status": "handled", "summary": f"no action for {kind or 'event'} (refund desk {VERSION})"}
     except WorldCallError as e:
@@ -464,10 +464,12 @@ async def on_approval(payload: dict, virtual_now: str | None) -> dict:
     appr = None
     for _ in range(10):  # the decision can overtake our own record of the request by a moment
         appr = state.get_approval(aid)
-        if not appr and not aid:  # no approval id at all: the decision may name our request by its subject
+        if not appr:  # the decision may name our request by its subject (the ticket id) instead of its id
             subj = _get(payload, "subject", "ticket_id", default="")
-            appr = state.approval_for_ticket(str(subj)) if subj else None
-            aid = appr["approval_id"] if appr else aid
+            cand = state.approval_for_ticket(str(subj)) if subj else None
+            # only our request for that ticket that is still PENDING (a decided one is never decided again)
+            if cand and cand["state"] == "pending":
+                appr, aid = cand, cand["approval_id"]
         if appr:
             break
         await asyncio.sleep(0.5)

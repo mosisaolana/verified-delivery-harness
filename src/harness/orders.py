@@ -752,8 +752,6 @@ class OrderPipeline:
     async def _gate_deploy_switch(self, o: dict[str, Any], pid: str, version: str, repo: Path, commit: str,
                                   world_info: dict[str, Any], suite: str | None, fallback: bool = False) -> None:
         oid, run_id = o["order_id"], o["run_id"]
-        if self.deployer.get(pid, version):  # a re-run of this order: replace its earlier copy, don't orphan it
-            self.deployer.stop(pid, version)
         app_dir = self.deployer.export_commit(repo, commit, pid, version + ("-fallback" if fallback else ""))
 
         self._set(oid, "testing", "gate", f"examiner checks on {version}")
@@ -800,6 +798,8 @@ class OrderPipeline:
             if first and first.get("gateway_json"):
                 llm = modelcfg.resolve(json.loads(first["gateway_json"]))
         env = {"WORLD_MCP_URL": world_info.get("mcp_url", ""), "APP_TOKEN": world_info.get("app_token", ""), **llm}
+        if self.deployer.get(pid, version):  # a re-run of this order: replace its earlier copy (gate passed)
+            self.deployer.stop(pid, version)
         running = await self.deployer.start(pid, version, app_dir, env)
         self.store.upsert_version(pid, version, port=running.port, state="healthy")
         old = self.traffic.switch(pid, version, run_id)  # from here new deliveries go to `version`
