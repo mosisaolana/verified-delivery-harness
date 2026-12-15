@@ -159,6 +159,15 @@ mold's facts_schema and decision_schema. Rules:
 - No network, no files, no randomness. Plain asserts.
 Reply with only the Python file content."""
 
+EXAMINER_CHANGE = """You are the examiner. A change order updated the MOLD (rules and parameters marked "changed_by").
+You get the mold and your CURRENT check file. Return the whole updated check file:
+- copy every test of a rule the change does not touch EXACTLY as it is (same name, same body);
+- update the tests of changed rules, and add tests for new or changed behaviour, including both sides of
+  "change_effective_from" (a request opened before it follows the old rule, one opened after follows the new);
+- remove only tests the change makes wrong.
+Same conventions as before (names start with the rule id, `from conftest import decide, CONFIG, dates`, facts
+include "kind", decide() is pure). Reply with only the Python file content."""
+
 BUILDER = """You are the builder. Write the app's code inside a fixed frame. You get the MOLD (what to build), the frame's
 interface, and the world's tool list with input schemas. Write three files:
 1. rules.py - pure function decide(facts: dict, config: dict) -> dict implementing every rule in the mold exactly.
@@ -223,16 +232,71 @@ False at exactly N months; dates.within_days includes day N); 0 is a value (test
 of 0 gives the no-money outcome; facts.get("already_processed") -> duplicate no-op; facts.get("previous_decision")
 different from facts["decision"] -> contradiction (not a duplicate); numbers come from their own fact fields,
 never from free text; cite every rule that decided the action, amount or date.
-Reply with one or more edit blocks, nothing else:
-=== EDIT: rules.py ===
-<<<<<<< SEARCH
-exact lines copied from the current rules.py (enough to be unique)
-=======
-the replacement lines
->>>>>>> REPLACE
+Reply with the COMPLETE new version of each top-level function (or constant) of rules.py you change, and nothing
+you do not change, in one block:
+=== DEFS: rules.py ===
+def _cancellation(facts, config):
+    ...whole function...
 === END ===
-SEARCH text must match the current file exactly, including indentation. To change config.json (a parameter value),
-send its whole file as === FILE: config.json === ... === END ===."""
+Each function replaces the one with the same name (a new name is added at the end). Imports go in the block too
+if you need new ones. To change config.json (a parameter value), send its whole file as
+=== FILE: config.json === ... === END ==="""
+
+DEFS_BLOCK = re.compile(r"=== DEFS: rules\.py ===\n(.*?)\n=== END ===", re.S)
+
+
+def apply_defs(src: str, text: str) -> tuple[str, int, list[str]]:
+    """Replace whole top-level definitions of src by name with those in the DEFS block(s) of text.
+    Returns (new source, definitions applied, problems). Robust to whitespace: matching is by name, not text."""
+    applied, problems = 0, []
+    for block in DEFS_BLOCK.findall(text):
+        block = block.strip("`\n")
+        if block.startswith("python\n"):
+            block = block[7:]
+        try:
+            new_tree = ast.parse(block)
+        except SyntaxError as e:
+            problems.append(f"block does not parse: {e}")
+            continue
+        new_lines = block.split("\n")
+        for node in new_tree.body:
+            start = (node.decorator_list[0].lineno if getattr(node, "decorator_list", None) else node.lineno) - 1
+            piece = "\n".join(new_lines[start:node.end_lineno])
+            if isinstance(node, (ast.Import, ast.ImportFrom)):
+                if piece not in src:
+                    src = piece + "\n" + src
+                    applied += 1
+                continue
+            name = _def_name(node)
+            if not name:
+                problems.append(f"skipped a top-level statement at line {node.lineno}")
+                continue
+            try:
+                tree = ast.parse(src)
+            except SyntaxError as e:
+                problems.append(f"current file does not parse: {e}")
+                break
+            lines = src.split("\n")
+            old = [n for n in tree.body if _def_name(n) == name]
+            if old:
+                o = old[-1]
+                a = (o.decorator_list[0].lineno if getattr(o, "decorator_list", None) else o.lineno) - 1
+                lines[a:o.end_lineno] = piece.split("\n")
+            else:
+                lines += ["", ""] + piece.split("\n")
+            src = "\n".join(lines)
+            applied += 1
+    return src, applied, problems
+
+
+def _def_name(node) -> str | None:
+    if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+        return node.name
+    if isinstance(node, (ast.Assign, ast.AnnAssign)):
+        t = node.targets[0] if isinstance(node, ast.Assign) else node.target
+        return t.id if isinstance(t, ast.Name) else None
+    return None
+
 
 EDIT_BLOCK = re.compile(r"<<<<<<< SEARCH\n(.*?)\n=======\n(.*?)\n?>>>>>>> REPLACE", re.S)
 
@@ -342,6 +406,35 @@ class BuildLoop:
                      notes=f"covers {covered}; rules without a check: {missing}")
         self.records._append(f"gate/coverage-{ctx['pid']}.jsonl", {"ts": utc_now(), "order_id": ctx["oid"],
                                                                      "covered": covered, "missing": missing})
+        return suite
+
+    async def examine_change(self, ctx: dict, mold: dict) -> Path:
+        """For a change order: update the existing checks instead of writing a new suite, so the tests of rules
+        the change does not touch stay identical (and so does the code that passes them). The old file is kept."""
+        import time
+        suite = self.workdir / "checks" / ctx["pid"]
+        cur = suite / "test_rules.py"
+        if not cur.exists():
+            return await self.examine(ctx, mold)
+        t0 = time.time()
+        visible = {k: mold.get(k) for k in ("summary", "rules", "parameters", "facts_schema", "facts_by_kind",
+                                            "decision_schema", "examples")}
+        old = cur.read_text(encoding="utf-8")
+        text, usage = await self.llm.chat("examiner", EXAMINER_CHANGE, "MOLD:\n" + json.dumps(visible, indent=1) +
+                                          "\n\nCURRENT CHECK FILE:\n" + old)
+        code = text.strip()
+        if code.startswith("```"):
+            code = code.split("\n", 1)[1].rsplit("```", 1)[0]
+        ok = _compiles(code) and "def test_" in code
+        (suite / f"test_rules.before-{ctx['oid']}.py.bak").write_text(old, encoding="utf-8")
+        if ok:
+            cur.write_text(code, encoding="utf-8")
+        (suite / "conftest.py").write_text(CONFTEST.replace("@FRAME_DIR@", str(FRAME_DIR)), encoding="utf-8")
+        old_names = set(re.findall(r"def (test_\w+)", old))
+        new_names = set(re.findall(r"def (test_\w+)", code)) if ok else old_names
+        self._ledger(ctx, "examine", "examiner", usage, t0, "ok" if ok else "invalid (kept old checks)",
+                     notes=f"change: {len(old_names & new_names)} kept, {len(new_names - old_names)} added, "
+                           f"{len(old_names - new_names)} removed")
         return suite
 
     async def dispute(self, ctx: dict, mold: dict, suite: Path, failing: list[str], assertions: list[str],
@@ -468,7 +561,7 @@ class BuildLoop:
                      notes=f"wrote {written}" + (" (retry with feedback)" if feedback else ""))
         return usage
 
-    async def repair(self, ctx: dict, mold: dict, repo: Path, feedback: str) -> int:
+    async def repair(self, ctx: dict, mold: dict, repo: Path, feedback: str, history: str = "") -> int:
         """A targeted repair of rules.py: edit blocks for the failing rules only (role "repair", which defaults to
         the builder's model). One model call instead of the two a full build takes; handler.py is untouched
         because the checks only exercise decide(). Returns the number of edits applied (0: caller rebuilds fully)."""
@@ -478,9 +571,13 @@ class BuildLoop:
         visible = {k: mold.get(k) for k in ("rules", "parameters", "facts_schema", "decision_schema", "clarifications")}
         cur = (repo / "rules.py").read_text(encoding="utf-8")
         user = ("MOLD:\n" + json.dumps(visible, indent=1) + "\n\nFACTS SPEC:\n" + json.dumps(spec) +
-                "\n\nCURRENT rules.py:\n" + cur + "\n\nBUG REPORT:\n" + feedback)
+                "\n\nCURRENT rules.py:\n" + cur + "\n\nBUG REPORT:\n" + feedback +
+                (f"\n\nEARLIER REPAIRS OF THIS CODE THAT DID NOT WORK (try a different fix):\n{history}" if history else ""))
         text, usage = await self.llm.chat("repair", REPAIR, user)
-        new, applied, failed = apply_edits(cur, text)
+        new, applied, failed = apply_defs(cur, text)
+        if not applied:  # older edit-block answers still work
+            new, applied, failed2 = apply_edits(cur, text)
+            failed += failed2
         files = parse_files(text)
         if not applied and "rules.py" in files:  # the model sent a whole file instead
             new, applied = files["rules.py"], 1

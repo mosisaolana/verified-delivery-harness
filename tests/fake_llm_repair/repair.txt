@@ -1,7 +1,7 @@
-=== EDIT: rules.py ===
-<<<<<<< SEARCH
-        return {"action": "waive", "amount": amount, "needs_approval": amount >= config["approval_limit"], "rules": ["R1", "R2"]}
-=======
+=== DEFS: rules.py ===
+def decide(facts, config):
+    if facts["account_age_days"] > config["min_age_days"]:
+        amount = float(facts["fee"])
         return {"action": "waive", "amount": amount, "needs_approval": amount > config["approval_limit"], "rules": ["R1", "R2"]}
->>>>>>> REPLACE
+    return {"action": "decline", "amount": 0, "needs_approval": False, "rules": ["R1"]}
 === END ===

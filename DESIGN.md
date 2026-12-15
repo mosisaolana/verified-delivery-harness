@@ -84,9 +84,15 @@ fix is in the harness, not in one product:
   reply tool, and does nothing for approval events and scheduled jobs. If the world offers none of these, the
   release notes say "WITHOUT HAND-OVER TOOL", each ticket is answered "rejected: COULD NOT HAND OVER" and the
   rehearsal prints a FAIL line, so it is never silent.
-- **When to repair and when to rebuild.** A targeted repair runs only when at most max(8, 25%) of the checks
-  fail and the previous repair improved the best attempt; otherwise the next attempt is a full build with the
-  bug report. (A run where flash's first build failed 28 checks spent four repairs on 25 failures.) The release notes start with "SAFE FALLBACK" and `FALLBACK.md` says why.
+- **When to repair and when to rebuild.** A repair sends whole top-level functions of rules.py (a DEFS block),
+  which replace the functions of the same name, so it never fails on text matching. It runs when at most
+  max(8, 25%) of the checks fail; a repair that cannot be applied is retried once, a repair that does not raise
+  the passing count goes into the next repair's prompt ("did not work, try a different fix"), and only two
+  non-improving repairs in a row lead to a full build (after which repairs get another chance on the best attempt).
+- **Change orders build on the live code.** The examiner updates the existing checks (tests of untouched rules
+  are kept; the old file stays as `test_rules.before-<order>.py.bak`), the current code is judged first, and the
+  first attempt is a repair whatever the failure count. If v1 is the safe fallback, the change starts from the
+  refused generated code (`refused-v1`) and removes `FALLBACK.md`. The release notes start with "SAFE FALLBACK" and `FALLBACK.md` says why.
   A refused change order still leaves the previous version live. `HARNESS_SAFE_FALLBACK=0` turns it off.
 - **Output conventions.** Every decision cites its deciding rule, also on no-action outcomes, and a money
   action of $0 is returned as the no-money outcome.

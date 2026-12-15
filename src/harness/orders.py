@@ -243,14 +243,21 @@ class OrderPipeline:
                                             f"Run {run_id}\n\n{o['request_text']}")
             ctx = {"pid": pid, "oid": oid, "run_id": run_id}
             loop = BuildLoop(llm, self.records, self.workdir)
+            if (repo / "FALLBACK.md").exists():
+                # v1 is the safe fallback: the change builds on the refused generated code, not on the fallback.
+                for f in ("rules.py", "handler.py", "config.json"):
+                    git(repo, "checkout", "refused-v1", "--", f)
+                (repo / "FALLBACK.md").unlink()
             mold = json.loads((repo / "mold.json").read_text())
             mold = await loop.change_mold(ctx, mold, o["request_text"] or "", o["virtual_now"])
             (repo / "mold.json").write_text(json.dumps(mold, indent=2) + "\n", encoding="utf-8")
             git(repo, "add", "-A")
             git(repo, "commit", "-m", f"{version}: mold for change order {oid} ({issue})\n\nIssue: {issue}\nRun: {run_id}")
-            suite = await loop.examine(ctx, mold)
+            suite = await loop.examine_change(ctx, mold)
             tools = await world.list_tools() if world else []
-            commit = await self._implement_until_green(ctx, loop, mold, tools, repo, suite, issue, version)
+            # A change starts from the live code: judge it against the updated checks, then repair what fails.
+            commit = await self._implement_until_green(ctx, loop, mold, tools, repo, suite, issue, version,
+                                                       repair_first=True, prefer_repair=True)
             notes = f"build loop; push {await asyncio.to_thread(self.publisher.push, repo, pid)}"
             self.records.stage(product_id=pid, order_id=oid, run_id=run_id, stage="implement", harness="build_loop",
                                model=None, started=t0, outcome="ok", commit=commit, notes=notes)
@@ -353,7 +360,7 @@ class OrderPipeline:
     async def _implement_until_green(self, ctx: dict, loop: BuildLoop, mold: dict, tools: list[dict], repo: Path,
                                      suite: Path, issue: str, version: str, attempts: int = 6,
                                      people: list[dict] | None = None, ask_person=None,
-                                     repair_first: bool = False) -> str:
+                                     repair_first: bool = False, prefer_repair: bool = False) -> str:
         """Builder attempts until the examiner's checks pass.
 
         Builder feedback: failing test names plus the text of the rules they cover (never expected values).
@@ -387,7 +394,7 @@ class OrderPipeline:
                         "which parameter applies. Change only what those rules need: every other check passes now.")
 
         deadline = time.time() + float(os.environ.get("HARNESS_BUILD_DEADLINE_S", "900"))
-        last_mode, last_best = "", -1
+        last_mode, last_best, stale_repairs, repair_history = "", -1, 0, []
         if repair_first:  # replays: judge the current commit first, so attempt 1 repairs it instead of rewriting
             probe = self.deployer.export_commit(repo, commit, pid, f"{version}-try0")
             res = await asyncio.to_thread(run_gate, self.records, pid, f"{version}-try0", probe, suite, 1)
@@ -412,17 +419,33 @@ class OrderPipeline:
             t_b = time.time()
             repaired = 0
             n_fail = len(best["failing"] or [])
-            many = n_fail > max(8, 0.25 * best.get("total", 0))
-            stuck = last_mode == "repair" and best["passed"] <= last_best
+            many = n_fail > max(8, 0.25 * best.get("total", 0)) and not (prefer_repair and n == 1)
+            if last_mode == "repair":
+                if best["passed"] <= last_best:
+                    stale_repairs += 1
+                    repair_history.append(f"attempt {n - 1}: repair did not raise passing checks above "
+                                          f"{best['passed']}; still failing: {', '.join((best['failing'] or [])[:12])}")
+                else:
+                    stale_repairs, repair_history = 0, []
+            elif last_mode == "build":
+                stale_repairs = 0  # after a full build, repairs get another chance on the best attempt
+            stuck = stale_repairs >= 2
             last_best = best["passed"]
             if best["commit"] and feedback.startswith("These checks failed") and not many and not stuck:
-                # Targeted repair of the best attempt: only the failing rules' code changes (one model call).
+                # Targeted repair of the best attempt: only the failing rules' functions change (one model call).
                 self._set(oid, "building", "implement", f"builder attempt {n}: repairing {n_fail} failing checks")
-                repaired = await loop.repair(ctx, mold, repo, feedback)
-                self._set(oid, "building", "implement", f"builder attempt {n}: repair applied {repaired} edits")
+                repaired = await loop.repair(ctx, mold, repo, feedback, "\n".join(repair_history[-3:]))
+                if not repaired:
+                    repair_history.append(f"attempt {n}: your answer could not be applied (send whole functions in "
+                                          "a DEFS block)")
+                    self._set(oid, "building", "implement", f"builder attempt {n}: repair could not be applied; "
+                              "retrying the repair once")
+                    repaired = await loop.repair(ctx, mold, repo, feedback, "\n".join(repair_history[-3:]))
+                self._set(oid, "building", "implement", f"builder attempt {n}: repair changed {repaired} definitions")
             if not repaired:
                 why = ("too many failures for a targeted repair" if many and best["commit"] else
-                       "the last repair did not improve" if stuck else "")
+                       "two repairs in a row did not improve" if stuck else
+                       "the repair could not be applied" if best["commit"] and not many else "")
                 self._set(oid, "building", "implement", f"builder attempt {n}: calling builder (full build"
                           + (f": {why})" if why else ")"))
                 await loop.implement(ctx, mold, tools, repo, feedback)

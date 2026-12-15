@@ -44,6 +44,16 @@ async def test_unknown_client_build_loop(tmp_path):
             await asyncio.sleep(1)
         m = json.loads(mp.read_text().splitlines()[-1])
         assert m["mutants"] > 0 and m["caught"] >= 1
+        # A change order starts from the live code and keeps the checks of untouched rules.
+        await call(url, SECRET, "submit_order", {"order_id": "f2", "run_id": "rf", "kind": "change", "product_id": "fee-desk",
+                                                 "request_text": "raise nothing", "virtual_now": "2026-12-18T12:00:00Z"})
+        st = await wait_state(url, "f2", "live", timeout=120)
+        assert st["state"] == "live", st
+        suite = tmp_path / "w" / "checks" / "fee-desk"
+        assert list(suite.glob("test_rules.before-f2.py.bak"))
+        ledger = [json.loads(l) for l in (tmp_path / "rec" / "ledger" / "fee-desk.jsonl").read_text().splitlines()]
+        f2 = [e for e in ledger if e["order_id"] == "f2"]
+        assert not [e for e in f2 if e["harness"] == "build_loop:builder"], "a passing change must not rebuild"
     finally:
         h.terminate(); world.terminate()
 

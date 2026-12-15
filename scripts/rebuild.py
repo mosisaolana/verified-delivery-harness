@@ -32,6 +32,7 @@ async def main() -> None:
     ap.add_argument("--attempts", type=int, default=3)
     ap.add_argument("--gate-only", action="store_true")
     ap.add_argument("--dispute", action="store_true")
+    ap.add_argument("--from", dest="from_ref", help="start from the code of this commit or tag (e.g. refused-v1)")
     a = ap.parse_args()
     load_dotenv()
     import os
@@ -54,6 +55,14 @@ async def main() -> None:
     records = Records(work.parent / "records")
     mold = json.loads((repo / "mold.json").read_text())
     money = [r.get("id") for r in mold.get("rules", []) if isinstance(r, dict) and r.get("money")]
+
+    on_fallback = (repo / "rules.py").read_text() == (ROOT / "templates" / "rule_app_fallback" / "rules.py").read_text()
+    if a.from_ref or on_fallback:
+        ref = a.from_ref or "refused-v1"  # never replay on top of the safe fallback's code
+        for f in ("rules.py", "handler.py", "config.json"):
+            git(repo, "checkout", ref, "--", f)
+        git(repo, "commit", "-q", "--allow-empty", "-am", f"replay: start from {ref}")
+        print(f"Starting from the code of {ref}.")
 
     from harness.build_loop import CONFTEST, FRAME_DIR
     if isinstance(suite, Path) and suite.exists():  # harness-owned: bring an older run's conftest up to date
@@ -103,7 +112,8 @@ async def main() -> None:
           "and when its checks finish.", flush=True)
     t0 = time.time()
     commit = await pipe._implement_until_green(ctx, BuildLoop(llm, records, work), mold, tools, repo, suite,
-                                               "replay", "replay", attempts=a.attempts, repair_first=True)
+                                               "replay", "replay", attempts=a.attempts, repair_first=True,
+                                               prefer_repair=True)
     print(f"\nbest commit {commit[:8]} after {time.time() - t0:.0f}s. Now: python scripts/rebuild.py --gate-only")
 
 
