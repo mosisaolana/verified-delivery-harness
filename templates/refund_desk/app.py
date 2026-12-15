@@ -32,7 +32,7 @@ from pydantic import BaseModel
 import intent as intent_mod
 import policy as P
 from state import State
-from worldapi import WorldAPI, WorldCallError
+from worldapi import RETRYABLE, WorldAPI, WorldCallError
 
 log = logging.getLogger("app")
 HERE = Path(__file__).resolve().parent
@@ -86,7 +86,10 @@ async def deliver(d: Delivery):
     except WorldCallError as e:
         log.exception("world error")
         # retry: the harness hands this delivery to the app again in the background (every action is idempotent)
-        return {"status": "deferred", "summary": f"service error, will retry: {str(e)[:200]}", "retry": True}
+        transient = any(t in str(e).lower() for t in RETRYABLE + ("internal_error", "internal error", " 500",
+                                                                 "session", "connection", "closed"))
+        return {"status": "deferred", "summary": f"service error{', will retry' if transient else ''}: {str(e)[:200]}",
+                "retry": transient}
 
 
 # ------------------------------------------------------------------ tickets
@@ -462,7 +465,7 @@ async def on_approval(payload: dict, virtual_now: str | None) -> dict:
     decision = str(_get(payload, "decision", "status", "outcome", "state", default="")).lower()
 
     appr = None
-    for _ in range(10):  # the decision can overtake our own record of the request by a moment
+    for attempt in range(10):  # the decision can overtake our own record of the request by a moment
         appr = state.get_approval(aid)
         if not appr:  # the decision may name our request by its subject (the ticket id) instead of its id
             subj = _get(payload, "subject", "ticket_id", default="")
@@ -470,6 +473,12 @@ async def on_approval(payload: dict, virtual_now: str | None) -> dict:
             # only our request for that ticket that is still PENDING (a decided one is never decided again)
             if cand and cand["state"] == "pending":
                 appr, aid = cand, cand["approval_id"]
+            elif cand and attempt == 9:
+                # Still only a DECIDED request for that ticket after waiting (a new request would have shown up
+                # by now): this is a repeat of that decision.
+                res = {"status": "handled", "summary": f"approval {cand['approval_id']} already decided: nothing changed"}
+                state.record_event(event_id or f"dup:{cand['approval_id']}", "approval.decided", res)
+                return res
         if appr:
             break
         await asyncio.sleep(0.5)
@@ -529,9 +538,12 @@ async def on_settled(payload: dict, kind: str = "refund.settled") -> dict:
     event_id = str(_get(payload, "event_id", "webhook_id", "id", default=""))
     if event_id and state.seen_event(event_id):
         return {"status": "handled", "summary": f"duplicate event {event_id}: nothing changed"}
-    st = str(_get(payload, "status", "outcome", "result", "state", default="")).lower()
-    failed_words = ("fail", "reject", "return", "declin", "revers", "error", "bounce")
-    failed = any(w in st for w in failed_words) or any(w in kind for w in failed_words)
+    st = next((str(payload[k]).lower() for k in ("status", "outcome", "result", "state")
+               if isinstance(payload.get(k), str) and payload.get(k)), "")
+    # Substrings, so "settlement_failed" or "FAILED_INSUFFICIENT_FUNDS" count as failed too. Only string fields
+    # are read (a nested object that merely mentions an error is not a failed status).
+    failed_bits = ("fail", "reject", "return", "declin", "revers", "bounc", "error")
+    failed = any(w in st for w in failed_bits) or any(w in kind for w in failed_bits)
     if not failed and not ("settled" in kind or st in ("settled", "succeeded", "success", "ok", "completed", "paid")):
         res = {"status": "handled", "summary": f"{kind or 'refund event'}: nothing to do ({st or 'no status'})"}
     elif not failed:

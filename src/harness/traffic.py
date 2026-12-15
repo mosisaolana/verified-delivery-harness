@@ -63,6 +63,15 @@ class TrafficChannel:
 
     # ---- deliver -------------------------------------------------------
     async def deliver(self, args: dict[str, Any], run_id: str | None = None) -> dict[str, Any]:
+        """Deliveries are remembered per run: a new Sim Hours run reuses request ids (the ticket ids), and must
+        never get an earlier run's cached answer. The answer carries the request_id as sent."""
+        sent_id = args["request_id"]
+        if run_id:
+            args = {**args, "request_id": f"{run_id}|{sent_id}", "_sent_id": sent_id}
+        res = await self._deliver(args, run_id)
+        return {**res, "request_id": sent_id}
+
+    async def _deliver(self, args: dict[str, Any], run_id: str | None = None) -> dict[str, Any]:
         request_id = args["request_id"]
         product_id = args.get("product_id")
 
@@ -86,7 +95,8 @@ class TrafficChannel:
             self.store.finish_delivery(request_id, result["status"], result["served_by_version"],
                                        result["summary"])
             if self.on_answer:
-                self.on_answer(result, args, run_id)
+                sent = args.get("_sent_id", request_id)  # the log shows the id Sim Hours sent
+                self.on_answer({**result, "request_id": sent}, {**args, "request_id": sent}, run_id)
             fut.set_result(result)
             return result
         except BaseException as e:  # noqa: BLE001 - make sure waiters are released
@@ -110,7 +120,7 @@ class TrafficChannel:
         running.inflight += 1
         running.idle.clear()
         try:
-            body = {k: args.get(k) for k in ("request_id", "kind", "virtual_now", "payload", "product_id")}
+            body = self._body(args)
             # Leave headroom under the scenario deadline for our own bookkeeping.
             resp = await self._client.post(f"{running.url}/deliver", json=body,
                                            timeout=max(5.0, self.deadline_s - 5.0))
@@ -151,7 +161,7 @@ class TrafficChannel:
             if running is None:
                 continue
             try:
-                body = {k: args.get(k) for k in ("request_id", "kind", "virtual_now", "payload", "product_id")}
+                body = self._body(args)
                 resp = await self._client.post(f"{running.url}/deliver", json=body, timeout=self.deadline_s)
                 resp.raise_for_status()
                 out = resp.json()
@@ -166,6 +176,13 @@ class TrafficChannel:
         log.warning("gave up retrying %s after %d tries", args["request_id"], len(delays))
         self.store.finish_delivery(args["request_id"], "deferred", self.live_version(args.get("product_id")),
                                    f"gave up after {len(delays)} background retries")
+
+    @staticmethod
+    def _body(args: dict[str, Any]) -> dict[str, Any]:
+        """What the app sees: the request_id exactly as Sim Hours sent it (the run key is ours alone)."""
+        body = {k: args.get(k) for k in ("request_id", "kind", "virtual_now", "payload", "product_id")}
+        body["request_id"] = args.get("_sent_id", body["request_id"])
+        return body
 
     @staticmethod
     def _answer(request_id: str, status: str, version: str | None, summary: str) -> dict[str, Any]:

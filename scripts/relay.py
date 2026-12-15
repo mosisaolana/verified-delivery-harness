@@ -44,6 +44,7 @@ from harness.auth import sign  # noqa: E402
 from harness.server import load_dotenv  # noqa: E402  (the same .env reading as the harness)
 
 DEFAULT_RELAY_URL = "https://simhours.10academy.org/api/mcp/relay"
+NOT_READY_TRIES = 20  # a webhook that finds no live product is left un-acked this many times (~30 s each)
 
 
 def log(msg: str) -> None:
@@ -187,8 +188,10 @@ async def handle(item: dict, http: httpx.AsyncClient, local: str, secret: str) -
         try:  # the front door passes it to the product's live version (approval.decided etc.)
             r = await post_local(http, base + "/inbound", secret, json.dumps(msg, default=str).encode(), None)
             log(f"   webhook {msg['type']} -> app: {r.status_code} {r.text[:200]}")
-            if r.status_code >= 300:
+            if r.status_code in (502, 503, 504):  # the harness has nothing live for this run yet: ask again
                 return None, {"code": "not_ready", "message": f"harness answered {r.status_code}: {r.text[:200]}"}
+            if r.status_code >= 300:  # a lasting fault (bad secret, bad body): report it, do not loop
+                return None, {"code": "harness_error", "message": f"harness answered {r.status_code}: {r.text[:200]}"}
         except httpx.HTTPError as e:
             return None, {"code": "harness_unreachable", "message": repr(e)[:500]}
         return {}, None
@@ -217,6 +220,7 @@ async def main() -> int:
     from mcp.client.streamable_http import streamablehttp_client
 
     seen: dict[str, tuple[dict | None, dict | None]] = {}  # message_id -> the answer we sent (answer once)
+    not_ready: dict[str, int] = {}  # webhook message_id -> times it found no live product yet
     while True:  # reconnect if the relay connection drops
         try:
             async with streamablehttp_client(url, headers={"Authorization": f"Bearer {key}"}) as (r, w, _):
@@ -268,6 +272,17 @@ async def main() -> int:
                                             f"message: {error.get('message', '')[:300]}")
                             # Ack once the work is done: if this relay dies mid-item, Sim Hours hands the item
                             # out again after 30 s and the harness answers it (idempotently) after a restart.
+                            # A not-ready item is NOT acked: the relay docs say an acked item is not handed out
+                            # again, and this one must come back once the product is live.
+                            # Only webhooks wait this way (a call or probe gets its error back at once, so Sim
+                            # Hours sees why), and only for about 10 minutes (20 leases), never without end.
+                            if kind == "webhook" and error and error.get("code") in ("not_ready",
+                                                                                     "harness_unreachable"):
+                                not_ready[mid] = not_ready.get(mid, 0) + 1
+                                if not_ready[mid] <= NOT_READY_TRIES:
+                                    log(f"   {mid}: not ready ({not_ready[mid]}); leaving it un-acked so it comes again")
+                                    return
+                                log(f"   {mid}: still not ready after {NOT_READY_TRIES} tries; answering the error")
                             try:
                                 await s.call_tool("endpoint_inbox_ack", {"message_id": mid})
                             except Exception as e:  # noqa: BLE001 - the reply below still goes out

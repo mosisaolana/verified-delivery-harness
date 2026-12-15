@@ -119,6 +119,12 @@ class SimHoursAuth:
         traffic = self.state["traffic"] if hasattr(self, "state") else None
         store = self.store
         prod = store.product_for_run(str(msg.get("run_id") or "")) if store else None
+        live_run = (store.get_product(prod["product_id"]) or {}).get("run_id") if prod else None
+        if prod and traffic is not None and (not traffic.live_version(prod["product_id"])
+                                             or live_run != str(msg.get("run_id") or "")):
+            # Nothing live yet for THIS run (the live version may still be an earlier run's, with its own
+            # world and state): same as no product, ask to be sent again.
+            prod = None
         if not prod or traffic is None:
             log.warning("webhook %s for run %s: no product yet", msg.get("type"), msg.get("run_id"))
             return await _json(send, 503, {"status": "ignored", "summary": "no product for this run yet"})

@@ -149,6 +149,12 @@ async def test_approval_round_trip_and_settlement(servers):
     assert sum(1 for r in s["refunds"] if r[0] == "HT-1002") == 1, s["refunds"]
     r3 = await deliver("wh:3", "refund.settled", {"event_id": "ev-3", "order_id": "HT-1002", "status": "failed"})
     assert "handed to a person" in r3["summary"], r3
+    # A failure status in another wording (not exactly "failed") is still a failure.
+    r4 = await deliver("wh:4", "refund.settled", {"event_id": "ev-4", "order_id": "HT-1002",
+                                                  "status": "settlement_failed"})
+    assert "not settled" in r4["summary"], r4
+    r5 = await deliver("wh:5", "refund.settled", {"event_id": "ev-5", "order_id": "HT-1002", "status": "settled"})
+    assert "refund settled" in r5["summary"], r5
 
 
 async def test_adversarial_deliveries(servers):
@@ -188,3 +194,94 @@ async def test_adversarial_deliveries(servers):
     d2 = await deliver("adv-fail-2", "ticket.created", {"ticket_id": "A9"})
     s = await call(wurl, "x", "test_state")
     assert "43.43" in d2["summary"] and sum(1 for r in s["refunds"] if r[0] == "HT-2009") == 1, (d2, s["refunds"])
+
+
+async def test_relay_killed_mid_run_and_restarted(servers, tmp_path):
+    """The real scripts/relay.py against a fake Sim Hours relay: it is killed while tickets are in flight and
+    started again. Every item gets exactly one accepted answer and every refund is made once."""
+    import signal
+    import time as _t
+    url, wurl, work = servers
+    hport = url.split(":")[2].split("/")[0]
+    rp = free_port()
+    fake = subprocess.Popen([sys.executable, str(ROOT / "scripts" / "fake_relay.py")],
+                            env={**os.environ, "PORT": str(rp), "FAKE_RELAY_LEASE_S": "2"})
+    rurl = f"http://127.0.0.1:{rp}/mcp"
+    wait_up(rurl)
+    import copy
+    orders, tickets = copy.deepcopy(data.ORDERS), copy.deepcopy(data.TICKETS)
+    for n in range(3):  # fresh copies of E1 (a plain refund) so earlier tests' decisions don't interfere
+        o = copy.deepcopy(orders["HT-1001"]); o["order_id"] = f"HT-30{n}"; orders[o["order_id"]] = o
+        t = json.loads(json.dumps(tickets["E1"]).replace("HT-1001", f"HT-30{n}")); t["ticket_id"] = f"R{n}"
+        tickets[f"R{n}"] = t
+    await call(wurl, "x", "test_seed", {"orders": orders, "tickets": tickets})
+    items = [{"message_id": f"m{n}", "run_id": "run-h", "kind": "call", "tool": "deliver", "deadline": None,
+              "args": {"product_id": "halden-trail", "request_id": f"relay-R{n}", "kind": "ticket.created",
+                       "virtual_now": "2026-12-14T10:00:00Z", "payload": {"ticket_id": f"R{n}"}}} for n in range(3)]
+    await call(rurl, "x", "test_enqueue", {"items": items})
+    env = {**os.environ, "SIMHOURS_RELAY_URL": rurl, "SIMHOURS_RELAY_KEY": "swrelay.test", "HARNESS_SECRET": SECRET,
+           "PORT": hport, "PYTHONPATH": str(ROOT / "src")}
+    log1 = open(tmp_path / "relay1.log", "w")
+    relay = subprocess.Popen([sys.executable, str(ROOT / "scripts" / "relay.py"), "--wait", "1"], env=env,
+                             stdout=log1, stderr=subprocess.STDOUT)
+    t0 = _t.time()
+    while _t.time() - t0 < 20:  # kill it as soon as it has taken items and before all are answered
+        st = await call(rurl, "x", "test_state")
+        if st["handed"] and len(st["replies"]) < 3:
+            break
+        await asyncio.sleep(0.05)
+    relay.kill(); relay.wait()
+    killed_with = len(st["replies"])
+    assert killed_with < 3, "the relay was not killed mid-run"
+    log2 = open(tmp_path / "relay2.log", "w")
+    relay = subprocess.Popen([sys.executable, str(ROOT / "scripts" / "relay.py"), "--wait", "1"], env=env,
+                             stdout=log2, stderr=subprocess.STDOUT)
+    try:
+        for _ in range(120):
+            st = await call(rurl, "x", "test_state")
+            if len(st["replies"]) == 3:
+                break
+            await asyncio.sleep(0.25)
+    finally:
+        relay.kill(); fake.terminate()
+    assert len(st["replies"]) == 3, (killed_with, st, (tmp_path / "relay2.log").read_text()[-1500:])
+    assert all(r["output"] and r["output"].get("status") == "handled" for r in st["replies"].values()), st
+    s = await call(wurl, "x", "test_state")
+    for n in range(3):
+        assert sum(1 for r in s["refunds"] if r[0] == f"HT-30{n}") == 1, s["refunds"]
+
+
+async def test_second_run_reuses_ids(servers):
+    """Run 2 on the same harness: Sim Hours may reuse the order id, ticket ids and request ids of run 1. The new
+    run must be worked on as new, with its own world, and never get run 1's cached answers."""
+    url, _, work = servers
+    wp = free_port()
+    world2 = subprocess.Popen([sys.executable, str(ROOT / "scripts" / "fake_halden_world.py")],
+                              env={**os.environ, "PORT": str(wp)})
+    try:
+        wurl2 = f"http://127.0.0.1:{wp}/mcp"
+        wait_up(wurl2)
+        await call(wurl2, "x", "test_seed", {"orders": data.ORDERS, "tickets": data.TICKETS,
+                                             "returns": {"e10@x.com": 4}})
+        o = {"order_id": "ord-1", "run_id": "run-h2", "kind": "new_product", "client_name": "Halden Trail",
+             "request_text": "We sell outdoor gear online and get about 400 return and refund requests a week.",
+             "world": {"mcp_url": wurl2, "factory_token": "f", "app_token": "a", "expires_at": None},
+             "virtual_now": "2026-12-16T08:00:00Z"}
+        r = await call(url, SECRET, "submit_order", o)
+        assert r["accepted"] and r["product_id"] == "halden-trail", r
+        st = await wait_state(url, "ord-1")
+        assert st["state"] == "live", st
+        s2 = await call(wurl2, "x", "test_state")
+        assert any(c["tool"] == "mark_build_complete" for c in s2["factory"]), "run 2's world was not told"
+        assert sum(c["tool"] == "ask_person" for c in s2["factory"]) >= 4, "run 2 reused run 1's answers"
+
+        d = await call(url, SECRET, "deliver", {"product_id": "halden-trail", "request_id": "q1",
+                                                "kind": "ticket.created", "virtual_now": "2026-12-16T10:00:00Z",
+                                                "payload": {"ticket_id": "E1"}})
+        assert d["request_id"] == "q1" and d["status"] == "handled" and "172" in d["summary"], d
+        s2 = await call(wurl2, "x", "test_state")
+        assert sum(1 for x in s2["refunds"] if x[0] == "HT-1001") == 1, s2["refunds"]
+        lines = (work / "rec" / "deliveries" / "run-h2.jsonl").read_text().splitlines()
+        assert sum('"q1"' in l for l in lines) == 1, lines
+    finally:
+        world2.terminate()

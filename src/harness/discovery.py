@@ -129,7 +129,7 @@ def _owner_order(people: list[dict], roles: tuple[str, ...]) -> list[dict]:
 
 
 async def discover(world: World, records: Records, product_id: str, order_id: str, brief: Any,
-                   topics: list[tuple[str, tuple[str, ...]]] | None = None) -> list[dict]:
+                   topics: list[tuple[str, tuple[str, ...]]] | None = None, run_id: str | None = None) -> list[dict]:
     """Ask every person their suggested questions, their role's questions and the open question; then each
     topic question to its likely owner (and the next person when the answer had nothing concrete).
     Stops at MAX_QUESTIONS. Returns the Q&A list."""
@@ -147,7 +147,10 @@ async def discover(world: World, records: Records, product_id: str, order_id: st
                 e = _json.loads(line)
             except ValueError:
                 continue
-            if e.get("kind") == "qa" and not str(e.get("answer", "")).startswith("[no answer"):
+            # Only this run's answers: a new run may reuse the same order id (run 1's was "halden-order-1"),
+            # and its people must be asked again (discovery is graded per run).
+            if (e.get("kind") == "qa" and e.get("run_id") == run_id
+                    and not str(e.get("answer", "")).startswith("[no answer")):
                 earlier[(e["person_id"], e["question"])] = e["answer"]
     used = len(earlier)
 
@@ -169,7 +172,7 @@ async def discover(world: World, records: Records, product_id: str, order_id: st
         except Exception as e:  # noqa: BLE001
             ans = f"[no answer: {e}]"
         entry = {"kind": "qa", "n": len(qa) + 1, "person_id": person["person_id"], "role": person["role"],
-                 "question": q, "answer": ans}
+                 "question": q, "answer": ans, "run_id": run_id}
         records.conversation(product_id=product_id, order_id=order_id, entry=entry)
         qa.append(entry)
         return ans
@@ -308,7 +311,18 @@ def parse_refund_change(text: str, virtual_now: str | None, name: str) -> tuple[
     year = int((virtual_now or "2026")[:4])
     period: dict[str, Any] = {"name": name, "effective_from": virtual_now}
     understood: set[int] = set()
-    sentences = [s.strip() for s in re.split(r"(?<=[.!?])\s+", text) if s.strip()]
+    sentences = []
+    # Units: sentences, split again at ";" so each rule is read on its own, except that "...; we are raising
+    # that to $750" stays with the approval clause before it.
+    for sent in (x.strip() for x in re.split(r"(?<=[.!?])\s+", text)):
+        for j, part in enumerate(x.strip() for x in sent.split(";")):
+            if not part:
+                continue
+            if j > 0 and sentences and "approv" in sentences[-1].lower() and "approv" not in part.lower() and re.search(
+                    r"\b(?:raising|lowering|changing|moving|that)\b[^$]*\bto\s*\$", part.lower()):
+                sentences[-1] += "; " + part
+            else:
+                sentences.append(part)
     for i, s in enumerate(sentences):
         low = s.lower()
         ds = _dates(low)
@@ -340,7 +354,11 @@ def parse_refund_change(text: str, virtual_now: str | None, name: str) -> tuple[
             understood.add(i)
         clauses = [c for c in re.split(r",\s*(?:and|but|while)\s+|;\s*|\s+and\s+(?=the\s)", low) if c]
         ap = [c for c in clauses if "approv" in c and _dollars(c)]
-        if ap or ("approv" in low and _dollars(low) and len(clauses) == 1):
+        if not ap and "approv" in low:
+            # "Approvals are needed for larger refunds, and the threshold is now $150": the amount sits in
+            # another clause, which must itself name a limit (an unrelated "$200" never sets it).
+            ap = [c for c in clauses if _dollars(c) and re.search(r"\b(?:limit|threshold|cap|ceiling)\b", c)]
+        if ap:
             cl = " ".join(ap) if ap else low
             if ap and len(ap) == 1:
                 # "...; we are raising that to $750" belongs to the approval clause before it

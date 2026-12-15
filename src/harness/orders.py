@@ -139,7 +139,7 @@ class OrderPipeline:
             llm = modelcfg.resolve(json.loads(gw) if gw else None)
             env = {"WORLD_MCP_URL": world_info.get("mcp_url", ""), "APP_TOKEN": world_info.get("app_token", ""), **llm}
             log.warning("restoring %s %s after restart", pid, version)
-            return await self.deployer.start(pid, version, app_dir, env)
+            return await self.deployer.start(pid, version, app_dir, env, run_id=v.get("run_id") or (o or {}).get("run_id"))
 
     # ---- entry point from submit_order ---------------------------------
     def accept(self, order: dict[str, Any]) -> dict[str, Any]:
@@ -148,6 +148,26 @@ class OrderPipeline:
         is_new = self.store.insert_order_if_new(order)
         row = self.store.get_order(order["order_id"])
         task = self._tasks.get(order["order_id"])
+        if not is_new and order.get("run_id") and row.get("run_id") and row["run_id"] != order["run_id"]:
+            # The same order id in a NEW run (Sim Hours named run 1's order "halden-order-1"): a new order.
+            # A build still going for the earlier run is stopped: that run is over, and the new one must not
+            # be told "accepted" while nothing works on it.
+            if task is not None and not task.done():
+                log.warning("stopping the earlier run's work on order %s", order["order_id"])
+                task.cancel()
+            task = None
+            log.warning("order %s arrives again in a new run %s (was %s): working on it as new",
+                        order["order_id"], order["run_id"], row["run_id"])
+            self.store.update_order(order["order_id"], run_id=order["run_id"], kind=order["kind"],
+                                    product_id=order.get("product_id") or row["product_id"],
+                                    client_name=order.get("client_name"), request_text=order.get("request_text"),
+                                    world_json=json.dumps(order.get("world") or {}),
+                                    virtual_now=order.get("virtual_now"),
+                                    gateway_json=json.dumps(order["model_gateway"]) if order.get("model_gateway")
+                                    else None, state="queued", stage="accepted", note="order accepted (new run)",
+                                    release_json=None)
+            row = self.store.get_order(order["order_id"])
+            is_new = True
         # The same order again after it FAILED (and nothing is running for it): work on it again, same answer.
         # This is how scripts/rerun_order.py recovers a run whose order failed on a harness bug.
         # Also an order left half-done by a harness restart (no task for it in this process): work on it again.
@@ -209,7 +229,8 @@ class OrderPipeline:
             self._set(oid, "discovering", "questions", "asking the client's people")
             await discovery.read_policies(world, self.records, pid, oid)
             qa = await discovery.discover(world, self.records, pid, oid, brief,
-                                          topics=discovery.REFUND_DESK_TOPICS if template == "refund_desk" else None)
+                                          topics=discovery.REFUND_DESK_TOPICS if template == "refund_desk" else None,
+                                          run_id=run_id)
         self.records.stage(product_id=pid, order_id=oid, run_id=run_id, stage="discover", harness="harness",
                            model=None, started=t0, outcome="ok",
                            notes=f"{len(qa)} questions; template={template}")
@@ -791,6 +812,7 @@ class OrderPipeline:
 
         self._set(oid, "deploying", "start", f"starting {version} beside the live version")
         t0 = time.time()
+        prev_commit = (self.store.get_version(pid, version) or {}).get("commit_sha")
         self.store.upsert_version(pid, version, commit_sha=commit, state="starting", order_id=oid, run_id=run_id)
         llm = modelcfg.resolve(json.loads(o["gateway_json"]) if o.get("gateway_json") else None)
         if llm["LLM_SOURCE"] == "none":
@@ -798,9 +820,18 @@ class OrderPipeline:
             if first and first.get("gateway_json"):
                 llm = modelcfg.resolve(json.loads(first["gateway_json"]))
         env = {"WORLD_MCP_URL": world_info.get("mcp_url", ""), "APP_TOKEN": world_info.get("app_token", ""), **llm}
-        if self.deployer.get(pid, version):  # a re-run of this order: replace its earlier copy (gate passed)
-            self.deployer.stop(pid, version)
-        running = await self.deployer.start(pid, version, app_dir, env)
+        existing = self.deployer.get(pid, version)
+        prod = self.store.get_product(pid) or {}
+        if existing and self.traffic.live_version(pid) == version and prod.get("run_id") == run_id \
+                and prev_commit == commit:
+            # A re-run of an order whose version is already serving customers with this same code: never kill
+            # it mid-traffic. (New code is restarted below: the live copy must be the commit the gate passed.)
+            log.warning("%s %s is live and running: keeping it (re-run)", pid, version)
+            running = existing
+        else:
+            if existing:  # a re-run of this order that never went live: replace its earlier copy
+                self.deployer.stop(pid, version)
+            running = await self.deployer.start(pid, version, app_dir, env, run_id=run_id)
         self.store.upsert_version(pid, version, port=running.port, state="healthy")
         old = self.traffic.switch(pid, version, run_id)  # from here new deliveries go to `version`
         self.store.upsert_version(pid, version, state="live", live_at=time.time())

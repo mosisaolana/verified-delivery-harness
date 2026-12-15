@@ -170,7 +170,7 @@ class WorldAPI:
             except McpError as e:
                 msg = str(e).lower()
                 if not any(w in msg for w in ("session terminated", "connection closed", "session not found",
-                                              "not found", "closed")):
+                                             "stream closed", "closed resource", "closedresource")):
                     raise WorldCallError(str(e)) from e  # a refusal of the call itself: do not send it twice
                 log.warning("world session ended (%r); using a fresh session", e)
                 self._drop(sh)

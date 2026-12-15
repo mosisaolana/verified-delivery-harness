@@ -17,6 +17,7 @@ old one started (an approval asked for by v1 can be finished by v2).
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import io
 import logging
 import os
@@ -83,8 +84,12 @@ class Deployer:
     def version_dir(self, product_id: str, version: str) -> Path:
         return self.workdir / "deploy" / product_id / version
 
-    def state_db(self, product_id: str) -> Path:
-        p = self.workdir / "state" / f"{product_id}.db"
+    def state_db(self, product_id: str, run_id: str | None = None) -> Path:
+        """The app's durable state, one per product AND run: a new Sim Hours run reuses ticket and order ids
+        (TK-101, HO-101), and must never see the decisions of an earlier run."""
+        # A hash of the whole run id: Sim Hours run ids are time-ordered, so a prefix could be shared by two runs.
+        name = f"{product_id}-{hashlib.sha1(run_id.encode()).hexdigest()[:12]}" if run_id else product_id
+        p = self.workdir / "state" / f"{name}.db"
         p.parent.mkdir(parents=True, exist_ok=True)
         return p
 
@@ -100,11 +105,12 @@ class Deployer:
         return dest
 
     async def start(self, product_id: str, version: str, app_dir: Path, env: dict[str, str],
-                    timeout_s: float = 30.0, state_db: Path | None = None) -> Running:
+                    timeout_s: float = 30.0, state_db: Path | None = None,
+                    run_id: str | None = None) -> Running:
         port = _free_port()
         full_env = {**os.environ, **env,
                     "APP_VERSION": version, "PRODUCT_ID": product_id,
-                    "APP_STATE_DB": str(state_db or self.state_db(product_id)), "PYTHONUNBUFFERED": "1"}
+                    "APP_STATE_DB": str(state_db or self.state_db(product_id, run_id)), "PYTHONUNBUFFERED": "1"}
         # The app gets the app token (live services) but never the registration secret.
         full_env.pop("HARNESS_SECRET", None)
         logf = open(self.workdir / "deploy" / product_id / f"{version}.log", "ab")
