@@ -47,8 +47,8 @@ go to `routing.jsonl` with reason and measured effect.
 
 ## What the gym rehearsals taught (2026-12-15)
 
-Five real-model rehearsals against a fake client (`scripts/fake_gym_world.py`, Brightwater Gym) went from
-a cut-off mold to 61/63, 58/63, 39/41, 14/41 and finally 41/41 released. Each failure was structural, so each
+Real-model rehearsals and replays against a fake client (`scripts/fake_gym_world.py`, Brightwater Gym) went from
+a cut-off mold to 61/63, 58/63 and 39/41 (rehearsals), then 14/41 to 41/41 released (replays). Each failure was structural, so each
 fix is in the harness, not in one product:
 
 - **Model latency.** DeepSeek V4 has thinking mode on by default; builder attempts took 4–6 minutes each and a
