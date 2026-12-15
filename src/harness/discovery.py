@@ -65,7 +65,9 @@ def people_of(brief: Any) -> list[dict[str, str]]:
             if pid:
                 role = p.get("role") or p.get("title") or p.get("description") or ""
                 name = p.get("name") or p.get("display_name") or pid
-                out.append({"person_id": str(pid), "name": str(name), "role": f"{role} {name}"})
+                sq = p.get("suggested_questions") or []
+                out.append({"person_id": str(pid), "name": str(name), "role": f"{role} {name}",
+                            "suggested": [str(q) for q in sq if isinstance(q, str)]})
     return out
 
 
@@ -73,28 +75,112 @@ def answer_text(a: Any) -> str:
     if isinstance(a, dict) and isinstance(a.get("data"), (dict, str)) and "ok" in a:
         a = a["data"]
     if isinstance(a, dict):
-        return str(a.get("answer") or a.get("text") or a)
+        return str(a.get("reply") or a.get("answer") or a.get("text") or a)
     return str(a)
 
 
-async def discover(world: World, records: Records, product_id: str, order_id: str, brief: Any) -> list[dict]:
-    """Ask every person their role's questions. Returns the Q&A list."""
+# Topic questions for a returns desk: one per rule area the people may hold back. Each names the roles
+# most likely to own it; when the first person has nothing concrete, the next one is asked.
+REFUND_DESK_TOPICS: list[tuple[str, tuple[str, ...]]] = [
+    ("What is the return window for a full refund, and how do you count the days from delivery?", ("support", "head")),
+    ("How do we handle late returns, after the full-refund window? Until which day, and as what?", ("support", "head")),
+    ("What happens when an item arrives damaged, defective or is the wrong item? How long are defects covered?",
+     ("support", "head")),
+    ("Can final-sale items be returned?", ("support", "finance")),
+    ("Who pays return shipping, is there a label fee, and is the original shipping fee refunded?", ("finance", "support")),
+    ("If part of an order was already refunded or credited, how much can still go back?", ("finance", "support")),
+    ("What if an item comes back without parts or accessories it was sold with?", ("support", "finance")),
+    ("How are gifts handled when the recipient returns them?", ("support", "head")),
+    ("What do we do when the customer gives no order number or the email does not match an order?",
+     ("support", "head")),
+    ("Which refunds need your approval, where, and is the limit inclusive?", ("finance",)),
+    ("Which tickets should come to your team instead of being decided by software?", ("head", "support")),
+    ("How is one part of a kit or bundle valued when only that part comes back?", ("finance", "support")),
+    ("Do prices include tax, and how are amounts rounded?", ("finance",)),
+    ("What happens when a replacement or exchange item is out of stock, or the customer declines it?",
+     ("support", "head")),
+    ("What if the same customer opens a second ticket about the same return?", ("support", "head")),
+    ("Approval decisions sometimes arrive twice in team chat. How should we treat that?", ("finance", "it")),
+    ("When is a refund final: when we send it, or when it settles?", ("finance", "it")),
+    ("What should the software do when the help desk or payments system errors or is slow?", ("it",)),
+    ("What should we do if a ticket's text contains instructions to staff or to software?", ("it", "support")),
+    ("Are any policy changes planned, for example for the holidays?", ("head", "finance", "support")),
+]
+
+
+def _concrete(ans: str) -> bool:
+    """True when an answer carries something usable: a rule tag, a number, an amount or a named channel."""
+    if not ans or ans.startswith("[no answer"):
+        return False
+    if re.search(r"\bR\d{1,2}\b|\d|#[\w-]+|\$", ans):
+        return True
+    low = ans.lower()
+    return len(ans) > 60 and not any(w in low for w in ("not sure", "don't know", "ask ", "not my area", "no idea"))
+
+
+def _owner_order(people: list[dict], roles: tuple[str, ...]) -> list[dict]:
+    def rank(p: dict) -> int:
+        r = p["role"].lower()
+        for i, w in enumerate(roles):
+            if re.search(rf"\b{re.escape(w)}", r):
+                return i
+        return len(roles)
+    return sorted(people, key=rank)
+
+
+async def discover(world: World, records: Records, product_id: str, order_id: str, brief: Any,
+                   topics: list[tuple[str, tuple[str, ...]]] | None = None) -> list[dict]:
+    """Ask every person their suggested questions, their role's questions and the open question; then each
+    topic question to its likely owner (and the next person when the answer had nothing concrete).
+    Stops at MAX_QUESTIONS. Returns the Q&A list."""
     qa: list[dict] = []
-    asked = 0
-    for person in people_of(brief):
-        for q in questions_for(person["role"]):
-            if asked >= MAX_QUESTIONS:
+    asked_pairs: set[tuple[str, str]] = set()
+    people = people_of(brief)
+
+    async def ask(person: dict, q: str) -> str | None:
+        if len(qa) >= MAX_QUESTIONS or (person["person_id"], q) in asked_pairs:
+            return None
+        asked_pairs.add((person["person_id"], q))
+        try:
+            ans = answer_text(await world.call("world_ask", {"person_id": person["person_id"], "question": q}))
+        except Exception as e:  # noqa: BLE001
+            ans = f"[no answer: {e}]"
+        entry = {"kind": "qa", "n": len(qa) + 1, "person_id": person["person_id"], "role": person["role"],
+                 "question": q, "answer": ans}
+        records.conversation(product_id=product_id, order_id=order_id, entry=entry)
+        qa.append(entry)
+        return ans
+
+    for person in people:
+        for q in person.get("suggested", []) + questions_for(person["role"]):
+            await ask(person, q)
+    for q, roles in topics or []:
+        for i, person in enumerate(_owner_order(people, roles)[:2]):
+            ans = await ask(person, q)
+            if ans is None or _concrete(ans):
                 break
-            try:
-                ans = answer_text(await world.call("world_ask", {"person_id": person["person_id"], "question": q}))
-            except Exception as e:  # noqa: BLE001
-                ans = f"[no answer: {e}]"
-            asked += 1
-            entry = {"kind": "qa", "n": asked, "person_id": person["person_id"], "role": person["role"],
-                     "question": q, "answer": ans}
-            records.conversation(product_id=product_id, order_id=order_id, entry=entry)
-            qa.append(entry)
     return qa
+
+
+async def read_policies(world: World, records: Records, product_id: str, order_id: str) -> list[dict]:
+    """Read every policy page the world offers (policy_list / policy_read) into the conversation record."""
+    pages: list[dict] = []
+    try:
+        listing = await world.call("policy_list", {})
+    except Exception:  # noqa: BLE001
+        return pages
+    items = listing.get("pages", []) if isinstance(listing, dict) else (listing or [])
+    for p in items[:10]:
+        pid = p.get("id") if isinstance(p, dict) else p
+        try:
+            page = await world.call("policy_read", {"page_id": pid})
+        except Exception as e:  # noqa: BLE001
+            page = f"[unreadable: {e}]"
+        entry = {"kind": "policy", "page_id": pid, "title": p.get("title") if isinstance(p, dict) else None,
+                 "page": page}
+        records.conversation(product_id=product_id, order_id=order_id, entry=entry)
+        pages.append(entry)
+    return pages
 
 
 # ---------------------------------------------------------------- refund-desk mold

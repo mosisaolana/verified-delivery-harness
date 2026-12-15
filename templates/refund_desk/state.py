@@ -89,6 +89,9 @@ class State:
     def get_approval(self, approval_id):
         return self._one("SELECT * FROM approvals WHERE approval_id=?", (approval_id,))
 
+    def approval_for_ticket(self, ticket_id):
+        return self._one("SELECT * FROM approvals WHERE ticket_id=? ORDER BY created_at DESC", (ticket_id,))
+
     def approval_for_decision(self, decision_key):
         return self._one("SELECT * FROM approvals WHERE decision_key=? ORDER BY created_at DESC", (decision_key,))
 

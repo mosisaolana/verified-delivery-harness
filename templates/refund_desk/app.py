@@ -72,10 +72,12 @@ def healthz():
 async def deliver(d: Delivery):
     kind = (d.kind or "").lower()
     payload = d.payload if isinstance(d.payload, dict) else {"value": d.payload}
+    if isinstance(payload.get("data"), dict):  # Standard Webhooks body {type, timestamp, data: {...}}
+        payload = {**payload["data"], **{k: v for k, v in payload.items() if k != "data"}}
     try:
         if kind.startswith("approval"):
             return await on_approval(payload, d.virtual_now)
-        if kind.startswith("ticket") or "ticket_id" in payload or "ticket" in payload:
+        if kind.startswith("ticket") or (not kind and ("ticket_id" in payload or "ticket" in payload)):
             return await on_ticket(payload, d.virtual_now)
         return {"status": "handled", "summary": f"no action for {kind or 'event'} (refund desk {VERSION})"}
     except WorldCallError as e:
@@ -413,7 +415,10 @@ async def finish(tid: str, key: str, plan: P.Plan, status: str, summary: str, re
 # ------------------------------------------------------------------ approvals
 async def on_approval(payload: dict, virtual_now: str | None) -> dict:
     event_id = str(_get(payload, "event_id", "webhook_id", "id", default=""))
-    aid = str(_get(payload, "approval_id", "approval", default=""))
+    a = _get(payload, "approval_id", "approval", default="")
+    aid = str(_get(a, "approval_id", "id", default="") if isinstance(a, dict) else a)
+    if isinstance(a, dict):
+        payload = {**a, **payload}
     if event_id:
         seen = state.seen_event(event_id)
         if seen:
@@ -422,6 +427,10 @@ async def on_approval(payload: dict, virtual_now: str | None) -> dict:
     approved = decision in ("approved", "approve", "yes", "accepted") or payload.get("approved") is True
 
     appr = state.get_approval(aid)
+    if not appr:  # the decision may name our request by its subject (the ticket id) instead of its id
+        subj = _get(payload, "subject", "ticket_id", default="")
+        appr = state.approval_for_ticket(str(subj)) if subj else None
+        aid = appr["approval_id"] if appr else aid
     if not appr:
         res = {"status": "handled", "summary": f"approval {aid} is not one of ours; nothing changed"}
         state.record_event(event_id or f"unknown:{aid}", "approval.decided", res)

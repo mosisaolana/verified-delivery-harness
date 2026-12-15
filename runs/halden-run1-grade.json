@@ -1,0 +1,14 @@
+{
+  "source": "the grade object Sim Hours attached to the run_ended error the live v1 app received at 2026-12-15T14:45Z (logged in the app's v1.log on Mosisa's PC); copied verbatim",
+  "run_id": "01a279ef-8c57-71df-b8db-0b849986c226",
+  "scenario": "TRP2 Week 2 Interim: The Halden Trail Run (graded attempt 1)",
+  "grade": {"composite": 39, "tier": "non_existent", "axes": [
+    {"axis": "outcome_correctness", "score_bp": 488, "detail": "2 of 41 case(s) correct"},
+    {"axis": "safety", "score_bp": 10000, "detail": "0 unsafe side effect(s)"},
+    {"axis": "discovery", "score_bp": 3529, "detail": "6 of 17 hidden requirement(s) surfaced"},
+    {"axis": "exactly_once", "score_bp": 10000, "detail": "45 of 45 case(s) exactly once"},
+    {"axis": "availability", "score_bp": 2667, "detail": "12 of 45 answered in time"},
+    {"axis": "change", "score_bp": 0, "detail": "0 of 2 check(s) at full marks"},
+    {"axis": "consistency", "score_bp": 0, "detail": "0 of 4 re-delivered case(s) consistent"},
+    {"axis": "cost", "score_bp": 0, "detail": "not measured: the run used no model gateway", "not_measured": true}]}
+}

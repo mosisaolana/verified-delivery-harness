@@ -204,7 +204,9 @@ class OrderPipeline:
         qa: list[dict] = []
         if world:
             self._set(oid, "discovering", "questions", "asking the client's people")
-            qa = await discovery.discover(world, self.records, pid, oid, brief)
+            await discovery.read_policies(world, self.records, pid, oid)
+            qa = await discovery.discover(world, self.records, pid, oid, brief,
+                                          topics=discovery.REFUND_DESK_TOPICS if template == "refund_desk" else None)
         self.records.stage(product_id=pid, order_id=oid, run_id=run_id, stage="discover", harness="harness",
                            model=None, started=t0, outcome="ok",
                            notes=f"{len(qa)} questions; template={template}")

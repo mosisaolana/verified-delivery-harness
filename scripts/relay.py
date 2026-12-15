@@ -198,6 +198,7 @@ async def main() -> int:
     ap.add_argument("--probe", action="store_true", help="print the relay's tools and exit")
     ap.add_argument("--once", action="store_true", help="handle at most one item, then exit")
     ap.add_argument("--wait", type=float, default=20, help="long-poll seconds (at most 25)")
+    ap.add_argument("--parallel", type=int, default=8, help="items handled at the same time")
     a = ap.parse_args()
     loop = asyncio.get_running_loop()
 
@@ -229,36 +230,54 @@ async def main() -> int:
                     log(f"relay connected ({init.serverInfo.name} {init.serverInfo.version}); "
                         f"local front door {local}; waiting for Sim Hours")
                     async with httpx.AsyncClient(timeout=180, trust_env=False) as http:
+                        # Items are handled concurrently: one slow ticket must not hold up the next ones
+                        # (Sim Hours grades "answered in time"). The inbox poll keeps running meanwhile.
+                        slots = asyncio.Semaphore(a.parallel)
+                        tasks: set[asyncio.Task] = set()
+
+                        async def work(item: dict) -> None:
+                            mid, kind = item["message_id"], item.get("kind")
+                            what = item.get("tool") or item.get("type") or kind
+                            async with slots:
+                                if mid in seen:
+                                    log(f"{kind} {what} {mid}: repeated; answering with the first answer")
+                                    output, error = seen[mid]
+                                else:
+                                    t0 = time.time()
+                                    output, error = await handle(item, http, local, secret)
+                                    seen[mid] = (output, error)
+                                    log(f"{kind} {what} {mid}: {'error ' + error['code'] if error else 'ok'} "
+                                        f"in {time.time() - t0:.1f}s")
+                                    if error:  # names only, never values: enough to see a shape mismatch
+                                        log(f"   item keys {sorted(item)}; arg keys {sorted(call_args(item))}; "
+                                            f"args type {type(item.get('args')).__name__}; "
+                                            f"message: {error.get('message', '')[:300]}")
+                            args = {"message_id": mid, **({"error": error} if error else {"output": output})}
+                            try:
+                                rr = _content(await s.call_tool("endpoint_reply", args))
+                            except Exception as e:  # noqa: BLE001
+                                log(f"   reply {mid} failed: {e!r:.200}")
+                                return
+                            status = rr.get("status") if isinstance(rr, dict) else rr
+                            if status not in ("accepted", "duplicate"):
+                                log(f"   reply {mid}: relay said {str(rr)[:200]}")
+
                         while True:
                             item = _item(_content(await s.call_tool("endpoint_inbox_next",
                                                                     {"wait_s": min(a.wait, 25)})))
                             if item is None:
                                 continue
-                            mid, kind = item["message_id"], item.get("kind")
-                            what = item.get("tool") or item.get("type") or kind
-                            if mid in seen:
-                                log(f"{kind} {what} {mid}: repeated; answering with the first answer")
-                                output, error = seen[mid]
-                            else:
+                            mid = item["message_id"]
+                            if mid not in seen:
                                 try:
                                     await s.call_tool("endpoint_inbox_ack", {"message_id": mid})
                                 except Exception as e:  # noqa: BLE001 - the work still gets answered
                                     log(f"ack {mid} failed: {e!r}")
-                                t0 = time.time()
-                                output, error = await handle(item, http, local, secret)
-                                seen[mid] = (output, error)
-                                log(f"{kind} {what} {mid}: {'error ' + error['code'] if error else 'ok'} "
-                                    f"in {time.time() - t0:.1f}s")
-                                if error:  # names only, never values: enough to see a shape mismatch
-                                    log(f"   item keys {sorted(item)}; arg keys {sorted(call_args(item))}; "
-                                        f"args type {type(item.get('args')).__name__}; "
-                                        f"message: {error.get('message', '')[:300]}")
-                            args = {"message_id": mid, **({"error": error} if error else {"output": output})}
-                            rr = _content(await s.call_tool("endpoint_reply", args))
-                            status = rr.get("status") if isinstance(rr, dict) else rr
-                            if status not in ("accepted", "duplicate"):
-                                log(f"   reply {mid}: relay said {str(rr)[:200]}")
+                            t = asyncio.create_task(work(item))
+                            tasks.add(t)
+                            t.add_done_callback(tasks.discard)
                             if a.once:
+                                await t
                                 return 0
         except KeyboardInterrupt:
             raise

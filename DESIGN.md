@@ -179,3 +179,20 @@ With the dates swapped the helper answered True for every request, so exactly 12
 builder then insisted its code was right through three repairs and a full rebuild. `within_months` now raises a
 plain "arguments look swapped" error when `at` is before `start`. The failing check then shows the repair the exact
 line to fix, and the builder and repair prompts state the order (earlier date first).
+
+## What the live Halden run taught (2026-12-15)
+
+- The brief's tool names and answer shapes were not the live ones. The live world answers `{ok, data, error, grade}`;
+  service tools put a second layer inside, `{status, replayed, response, tool}`; orders key their lines by line id;
+  tickets nest under `ticket`; persona answers come as `{persona_id, reply}`. Both world clients now peel every layer
+  (`harness/world.py: unwrap`, `templates/refund_desk/worldapi.py: _raw`), and `scripts/fake_halden_world.py`
+  answers in these shapes so rehearsals test them.
+- Read-only inspection scripts paid for themselves: `scripts/world_tools.py` (tools and schemas) and
+  `scripts/peek_ticket.py` (a ticket, its order and returns, read exactly as the app reads them).
+- Discovery asked 12 generic questions and surfaced 6 of 17 hidden requirements. Each persona answers a question
+  with the rule it matches, so discovery now asks each persona's suggested questions plus one question per policy
+  area (`discovery.REFUND_DESK_TOPICS`), passing a topic to a second person when the first answer has nothing
+  concrete, within the 60-question cap; it also reads every policy page into the conversation record.
+- The relay handled one item at a time; it now handles up to 8 at once (`--parallel`), because availability is
+  graded per case against a deadline.
+- A retry tool must not reuse request ids: the harness answers a repeated request_id from its cache, by design.

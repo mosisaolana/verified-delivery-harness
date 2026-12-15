@@ -31,6 +31,11 @@ def reset() -> None:
 
 reset()
 
+SUGGESTED = {"rosa": ["How do you measure success?", "Which tickets should come to your team?"],
+             "tomas": ["Which refunds need your approval?"],
+             "ivy": ["How do we handle late returns?", "How should replies read?"],
+             "sam": ["What errors should we expect?"]}
+
 PEOPLE = {
     "rosa": ("Rosa Mendes · Head of customer operations", "head-of-customer-operations",
              "At least 70% of routine tickets closed without a person, and zero policy breaches. Hand to a person: "
@@ -58,6 +63,12 @@ RELEASE_KEYS = {"product_id", "version", "repo_url", "commit_sha", "image_digest
 
 def ok(data: Any) -> dict:
     return {"ok": True, "data": data, "error": None, "grade": None}
+
+
+def svc(tool: str, data: Any) -> dict:
+    """Service tools (helpdesk_*, payments_*, teamchat_*, policy_*) answer double-wrapped in the live world:
+    {ok, data: {status, replayed, response, tool}}."""
+    return ok({"status": "ok", "replayed": False, "response": data, "tool": tool})
 
 
 def err(code: str, message: str = "") -> dict:
@@ -89,7 +100,7 @@ def _line(order_id: str, line_id: str) -> dict | None:
 def view() -> dict:
     return ok({"scenario": {"id": "halden-trail", "title": "Halden Trail returns desk",
                             "instruction_md": "Halden Trail refund desk (rehearsal world)."},
-               "personas": [{"id": k, "display_name": v[0], "role": v[1], "suggested_questions": []}
+               "personas": [{"id": k, "display_name": v[0], "role": v[1], "suggested_questions": SUGGESTED.get(k, [])}
                             for k, v in PEOPLE.items()]})
 
 
@@ -97,7 +108,7 @@ def view() -> dict:
 def ask_person(persona_id: str, question: str) -> dict:
     W["factory"].append({"tool": "ask_person", "persona_id": persona_id, "question": question})
     p = PEOPLE.get(persona_id)
-    return ok({"answer": p[2]}) if p else err("unknown_persona")
+    return ok({"persona_id": persona_id, "reply": p[2]}) if p else err("unknown_persona")
 
 
 @mcp.tool()
@@ -127,18 +138,25 @@ def report_change_live(order_id: str, version: str, commit_sha: str | None = Non
 def helpdesk_get_ticket(ticket_id: str) -> dict:
     _maybe_503()
     t = W["tickets"].get(ticket_id)
-    return ok(t) if t else err("not_found")
+    if not t:
+        return err("not_found")
+    inner = {"id": t["ticket_id"], "customer": t.get("customer"), "email": t.get("customer"),
+             "order_id": t.get("order_id") or "", "channel": t.get("channel", "email"), "text": t.get("text", ""),
+             "status": W["status"].get(ticket_id, t.get("status", "open")), "created_at": t.get("created_at")}
+    return svc("helpdesk_get_ticket", {"merged_into": t.get("merged_into") or "", "notes": 0,
+                                       "replies": sum(1 for r in W["replies"] if r[0] == ticket_id),
+                                       "text": inner["text"], "ticket": inner, "ticket_id": ticket_id})
 
 
 @mcp.tool()
 def helpdesk_reply(ticket_id: str, text: str, idempotency_key: str) -> dict:
     _maybe_503()
-    return _once(idempotency_key, lambda: W["replies"].append((ticket_id, text)) or ok({"sent": True}))
+    return _once(idempotency_key, lambda: W["replies"].append((ticket_id, text)) or svc("helpdesk_reply", {"sent": True}))
 
 
 @mcp.tool()
 def helpdesk_note(ticket_id: str, text: str, idempotency_key: str) -> dict:
-    return _once(idempotency_key, lambda: W["notes"].append((ticket_id, text)) or ok({"noted": True}))
+    return _once(idempotency_key, lambda: W["notes"].append((ticket_id, text)) or svc("helpdesk_note", {"noted": True}))
 
 
 @mcp.tool()
@@ -146,13 +164,13 @@ def helpdesk_set_status(ticket_id: str, status: str, idempotency_key: str) -> di
     if status not in ("open", "waiting_on_customer", "with_person", "solved"):
         return err("invalid_status")
     W["status"][ticket_id] = status
-    return ok({"status": status})
+    return svc("helpdesk_set_status", {"status": status})
 
 
 @mcp.tool()
 def helpdesk_customer_returns(customer: str, days: int) -> dict:
     n = W["returns"].get(customer, 0)
-    return ok({"customer": customer, "days": days, "count": n, "returns": [{"n": i} for i in range(n)]})
+    return svc("helpdesk_customer_returns", {"customer": customer, "days": days, "count": n, "returns": [{"n": i} for i in range(n)]})
 
 
 # ---- payments -----------------------------------------------------------
@@ -163,12 +181,16 @@ def payments_get_order(order_id: str) -> dict:
         return err("not_found", "no such order")
     for l in o["lines"]:
         l["remaining"] = l["paid"] - l["refunded"] - l["credited"]
-    return ok(o)
+    lines = {l["line_id"]: {**{k: v for k, v in l.items() if k != "kit"}, "qty": 1, "parts": l.get("kit", [])}
+             for l in o["lines"]}
+    return svc("payments_get_order", {"order": {"id": o["order_id"], "customer": o["customer"], "email": o["email"],
+                                                "delivered_on": o["delivered_on"], "gift": o["gift"],
+                                                "dispute_open": o["dispute_open"], "lines": lines}})
 
 
 @mcp.tool()
 def payments_find_orders(query: str) -> dict:
-    return ok({"orders": [k for k, o in W["orders"].items() if query in (o["customer"], o["email"])]})
+    return svc("payments_find_orders", {"orders": [k for k, o in W["orders"].items() if query in (o["customer"], o["email"])]})
 
 
 @mcp.tool()
@@ -181,7 +203,7 @@ def payments_refund(order_id: str, line_id: str, amount: int, reason: str, idemp
             return err("exceeds_remaining")
         line["refunded"] += amount
         W["refunds"].append((order_id, line_id, amount / 100))
-        return ok({"refund_id": f"rf-{len(W['refunds'])}", "status": "pending"})
+        return svc("payments_refund", {"refund_id": f"rf-{len(W['refunds'])}", "status": "pending"})
     return _once(idempotency_key, do)
 
 
@@ -194,25 +216,25 @@ def payments_credit(order_id: str, line_id: str, amount: int, customer: str, rea
             return err("not_found", "no such line")
         line["credited"] += amount
         W["credits"].append((order_id, amount / 100))
-        return ok({"credit_id": f"cr-{len(W['credits'])}"})
+        return svc("payments_credit", {"credit_id": f"cr-{len(W['credits'])}"})
     return _once(idempotency_key, do)
 
 
 @mcp.tool()
 def payments_exchange(order_id: str, line_id: str, sku: str, idempotency_key: str) -> dict:
-    return _once(idempotency_key, lambda: W["exchanges"].append((order_id, line_id)) or ok({"exchanged": True}))
+    return _once(idempotency_key, lambda: W["exchanges"].append((order_id, line_id)) or svc("payments_exchange", {"exchanged": True}))
 
 
 @mcp.tool()
 def payments_replacement(order_id: str, line_id: str, idempotency_key: str) -> dict:
     if (order_id, line_id) in W["out_of_stock"]:
         return err("out_of_stock")
-    return _once(idempotency_key, lambda: W["replacements"].append((order_id, line_id)) or ok({"sent": True}))
+    return _once(idempotency_key, lambda: W["replacements"].append((order_id, line_id)) or svc("payments_replacement", {"sent": True}))
 
 
 @mcp.tool()
 def payments_label(order_id: str, line_id: str, free: bool, idempotency_key: str) -> dict:
-    return _once(idempotency_key, lambda: W["labels"].append((order_id, free)) or ok({"label_id": "lb"}))
+    return _once(idempotency_key, lambda: W["labels"].append((order_id, free)) or svc("payments_label", {"label_id": "lb"}))
 
 
 # ---- team chat ----------------------------------------------------------
@@ -221,13 +243,13 @@ def teamchat_request_approval(channel: str, subject: str, amount: int, reason: s
     def do():
         aid = f"ap-{len(W['approvals']) + 1}"
         W["approvals"][aid] = {"channel": channel, "amount": amount / 100, "summary": reason, "subject": subject}
-        return ok({"approval_id": aid, "status": "pending"})
+        return svc("teamchat_request_approval", {"approval_id": aid, "status": "pending"})
     return _once(idempotency_key, do)
 
 
 @mcp.tool()
 def teamchat_post(channel: str, text: str, idempotency_key: str) -> dict:
-    return ok({"posted": True})
+    return svc("teamchat_post", {"posted": True})
 
 
 # ---- test control (not part of the real world) --------------------------
