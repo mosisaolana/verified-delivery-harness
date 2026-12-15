@@ -78,6 +78,8 @@ async def deliver(d: Delivery):
     try:
         if kind.startswith("approval"):
             return await on_approval(payload, d.virtual_now)
+        if kind.startswith("refund"):
+            return await on_settled(payload)
         if kind.startswith("ticket") or (not kind and ("ticket_id" in payload or "ticket" in payload)):
             return await on_ticket(payload, d.virtual_now)
         return {"status": "handled", "summary": f"no action for {kind or 'event'} (refund desk {VERSION})"}
@@ -352,11 +354,18 @@ async def execute(plan: P.Plan, order: P.Order | None, tid: str, key: str, email
 
     # refund / credit
     if plan.needs_approval and not after_approval:
-        r = await world.call("teamchat_request_approval", channel=CONFIG["approval_channel"],
-                             amount=to_world(plan.approval_amount), subject=tid,
-                             summary=f"Ticket {tid}, order {oid}: {o} ${plan.approval_amount} "
-                                     f"under {', '.join(plan.rules)}. {plan.reason}".strip(),
-                             idempotency_key=f"approval:{key}")
+        why = f"Ticket {tid}, order {oid}: {o} ${plan.approval_amount} under {', '.join(plan.rules)}. {plan.reason}"
+        try:
+            r = await world.call("teamchat_request_approval", channel=CONFIG["approval_channel"],
+                                 amount=to_world(plan.approval_amount), subject=tid, summary=why.strip(),
+                                 idempotency_key=f"approval:{key}")
+        except WorldCallError as e:  # a channel named without its '#' (or with one) in this world
+            if "channel" not in str(e).lower():
+                raise
+            alt = CONFIG["approval_channel"].lstrip("#") if CONFIG["approval_channel"].startswith("#") \
+                else "#" + CONFIG["approval_channel"]
+            r = await world.call("teamchat_request_approval", channel=alt, amount=to_world(plan.approval_amount),
+                                 subject=tid, summary=why.strip(), idempotency_key=f"approval:{key}:alt")
         if isinstance(r, dict) and isinstance(r.get("approval"), dict):
             r = r["approval"]
         aid = str(_get(r, "approval_id", "id", "request_id") if isinstance(r, dict) else r)
@@ -447,18 +456,31 @@ async def on_approval(payload: dict, virtual_now: str | None) -> dict:
         seen = state.seen_event(event_id)
         if seen:
             return {"status": "handled", "summary": f"duplicate event {event_id}: nothing changed"}
-    decision = str(_get(payload, "decision", "status", "outcome", default="")).lower()
-    approved = decision in ("approved", "approve", "yes", "accepted") or payload.get("approved") is True
+    decision = str(_get(payload, "decision", "status", "outcome", "state", default="")).lower()
 
-    appr = state.get_approval(aid)
-    if not appr:  # the decision may name our request by its subject (the ticket id) instead of its id
-        subj = _get(payload, "subject", "ticket_id", default="")
-        appr = state.approval_for_ticket(str(subj)) if subj else None
-        aid = appr["approval_id"] if appr else aid
-    if not appr:
-        res = {"status": "handled", "summary": f"approval {aid} is not one of ours; nothing changed"}
-        state.record_event(event_id or f"unknown:{aid}", "approval.decided", res)
-        return res
+    appr = None
+    for _ in range(10):  # the decision can overtake our own record of the request by a moment
+        appr = state.get_approval(aid)
+        if not appr:  # the decision may name our request by its subject (the ticket id) instead of its id
+            subj = _get(payload, "subject", "ticket_id", default="")
+            appr = state.approval_for_ticket(str(subj)) if subj else None
+            aid = appr["approval_id"] if appr else aid
+        if appr:
+            break
+        await asyncio.sleep(0.5)
+    if not appr:  # not recorded as an event, so a re-delivery after we know the request still works
+        return {"status": "handled", "summary": f"approval {aid} is not one of ours; nothing changed"}
+    if decision not in APPROVE_WORDS + REJECT_WORDS and payload.get("approved") is None:
+        # An unfamiliar body: ask team chat for the decision instead of guessing.
+        try:
+            got = await world.call("teamchat_get_approval", approval_id=aid)
+            g = got.get("approval", got) if isinstance(got, dict) else {}
+            decision = str(_get(g, "status", "decision", "state", default="")).lower()
+        except WorldCallError:
+            pass
+        if decision not in APPROVE_WORDS + REJECT_WORDS:
+            return {"status": "deferred", "summary": f"approval {aid}: decision not readable yet ({decision or 'none'})"}
+    approved = decision in APPROVE_WORDS or payload.get("approved") is True
     async with locks[f"d:{appr['decision_key']}"]:
         if not state.decide_approval(aid, "approved" if approved else "rejected", event_id):
             res = {"status": "handled", "summary": f"approval {aid} already decided: nothing changed"}
@@ -478,8 +500,14 @@ async def on_approval(payload: dict, virtual_now: str | None) -> dict:
                 tk = (got_t.get("ticket") or got_t) if isinstance(got_t, dict) else {}
             except WorldCallError:
                 pass
-            res = await execute(plan, order, tid, appr["decision_key"], customer_of(order, tk), {},
-                                after_approval=True)
+            try:
+                res = await execute(plan, order, tid, appr["decision_key"], customer_of(order, tk), {},
+                                    after_approval=True)
+            except Exception:
+                # Money did not finish moving: put the approval back to pending so a re-delivery of this
+                # decision completes it (every money call has a fixed idempotency key, so nothing doubles).
+                state.reopen_approval(aid)
+                raise
         else:
             await note(tid, f"Approval {aid} was rejected; handing to a person.")
             await reply(tid, appr["decision_key"], "We've reviewed your return and a member of our team will "
@@ -487,6 +515,34 @@ async def on_approval(payload: dict, virtual_now: str | None) -> dict:
             res = await finish(tid, appr["decision_key"], plan, "with_person", f"approval {aid} rejected", "handled")
         state.record_event(event_id or f"ok:{aid}", "approval.decided", res)
         return res
+
+
+async def on_settled(payload: dict) -> dict:
+    """refund.settled: a settled refund needs nothing. A refund that FAILED to settle means the customer
+    has not been paid: note it on the ticket and hand it to a person (once per event)."""
+    event_id = str(_get(payload, "event_id", "webhook_id", "id", default=""))
+    if event_id and state.seen_event(event_id):
+        return {"status": "handled", "summary": f"duplicate event {event_id}: nothing changed"}
+    st = str(_get(payload, "status", "outcome", "result", "state", default="settled")).lower()
+    if st in ("settled", "succeeded", "success", "ok", "completed", "paid"):
+        res = {"status": "handled", "summary": f"refund settled ({_get(payload, 'refund_id', 'id', default='')})"}
+    else:
+        oid = str(_get(payload, "order_id", default=""))
+        tid = _get(payload, "ticket_id") or (state.ticket_for_order(oid) if oid else None)
+        if tid:
+            await note(str(tid), f"Refund for order {oid} did not settle ({st}); the customer has not been paid. "
+                                 f"Handing to a person.")
+            await world.call("helpdesk_set_status", ticket_id=str(tid), status="with_person",
+                             idempotency_key=f"{tid}:status:with_person:settle")
+        res = {"status": "handled", "summary": f"refund for {oid or '?'} not settled ({st}); "
+                                              f"{'ticket ' + str(tid) + ' handed to a person' if tid else 'no ticket found'}"}
+    if event_id:
+        state.record_event(event_id, "refund.settled", res)
+    return res
+
+
+APPROVE_WORDS = ("approved", "approve", "yes", "accepted", "granted")
+REJECT_WORDS = ("rejected", "reject", "denied", "declined", "no", "refused")
 
 
 def plan_from_dict(d: dict) -> P.Plan:

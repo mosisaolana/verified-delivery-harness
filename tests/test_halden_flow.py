@@ -123,3 +123,29 @@ async def test_eight_tickets_at_once(servers):
     s = await call(wurl, "x", "test_state")
     assert len(s["refunds"]) == len({(r[0], r[1]) for r in s["refunds"]}), s["refunds"]
     assert took < 60, took
+
+
+async def test_approval_round_trip_and_settlement(servers):
+    """Above the limit: approval requested; an unfamiliar decision body is resolved through team chat; the
+    duplicate decision (teamchat's duplicate_decisions fault) moves no money twice; a failed settlement hands
+    the ticket to a person."""
+    url, wurl, work = servers
+    await call(wurl, "x", "test_seed", {"orders": data.ORDERS, "tickets": data.TICKETS})
+
+    async def deliver(rid, kind, payload):
+        return await call(url, SECRET, "deliver", {"product_id": "halden-trail", "request_id": rid, "kind": kind,
+                                                   "virtual_now": "2026-12-14T11:00:00Z", "payload": payload})
+    d = await deliver("ap-q1", "ticket.created", {"ticket_id": "E2"})
+    assert d["status"] == "deferred" and "approval" in d["summary"], d
+    s = await call(wurl, "x", "test_state")
+    aid = next(iter(s["approvals"]))
+    await call(wurl, "x", "test_decide", {"approval_id": aid, "status": "approved"})
+    # Standard Webhooks body with an unfamiliar decision field: the app asks team chat.
+    r1 = await deliver("wh:1", "approval.decided", {"type": "approval.decided", "event_id": "ev-1",
+                                                    "data": {"approval": {"id": aid, "verdict": "ok"}}})
+    r2 = await deliver("wh:2", "approval.decided", {"event_id": "ev-2", "approval_id": aid, "decision": "approved"})
+    s = await call(wurl, "x", "test_state")
+    assert "refund" in r1["summary"] and "already decided" in r2["summary"], (r1, r2)
+    assert sum(1 for r in s["refunds"] if r[0] == "HT-1002") == 1, s["refunds"]
+    r3 = await deliver("wh:3", "refund.settled", {"event_id": "ev-3", "order_id": "HT-1002", "status": "failed"})
+    assert "handed to a person" in r3["summary"], r3

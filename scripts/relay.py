@@ -235,8 +235,19 @@ async def main() -> int:
                         slots = asyncio.Semaphore(a.parallel)
                         tasks: set[asyncio.Task] = set()
 
+                        inflight: set[str] = set()
+
                         async def work(item: dict) -> None:
                             mid, kind = item["message_id"], item.get("kind")
+                            if mid in inflight:  # handed out again while the first copy still runs
+                                return
+                            inflight.add(mid)
+                            try:
+                                await _work(item, mid, kind)
+                            finally:
+                                inflight.discard(mid)
+
+                        async def _work(item: dict, mid: str, kind: str | None) -> None:
                             what = item.get("tool") or item.get("type") or kind
                             async with slots:
                                 if mid in seen:
@@ -252,6 +263,12 @@ async def main() -> int:
                                         log(f"   item keys {sorted(item)}; arg keys {sorted(call_args(item))}; "
                                             f"args type {type(item.get('args')).__name__}; "
                                             f"message: {error.get('message', '')[:300]}")
+                            # Ack once the work is done: if this relay dies mid-item, Sim Hours hands the item
+                            # out again after 30 s and the harness answers it (idempotently) after a restart.
+                            try:
+                                await s.call_tool("endpoint_inbox_ack", {"message_id": mid})
+                            except Exception as e:  # noqa: BLE001 - the reply below still goes out
+                                log(f"ack {mid} failed: {e!r:.200}")
                             args = {"message_id": mid, **({"error": error} if error else {"output": output})}
                             try:
                                 rr = _content(await s.call_tool("endpoint_reply", args))
@@ -267,12 +284,6 @@ async def main() -> int:
                                                                     {"wait_s": min(a.wait, 25)})))
                             if item is None:
                                 continue
-                            mid = item["message_id"]
-                            if mid not in seen:
-                                try:
-                                    await s.call_tool("endpoint_inbox_ack", {"message_id": mid})
-                                except Exception as e:  # noqa: BLE001 - the work still gets answered
-                                    log(f"ack {mid} failed: {e!r}")
                             t = asyncio.create_task(work(item))
                             tasks.add(t)
                             t.add_done_callback(tasks.discard)

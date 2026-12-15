@@ -150,7 +150,9 @@ class OrderPipeline:
         task = self._tasks.get(order["order_id"])
         # The same order again after it FAILED (and nothing is running for it): work on it again, same answer.
         # This is how scripts/rerun_order.py recovers a run whose order failed on a harness bug.
-        retry_failed = not is_new and row["state"] == "failed" and (task is None or task.done())
+        # Also an order left half-done by a harness restart (no task for it in this process): work on it again.
+        interrupted = row["state"] not in ("live", "failed") and task is None
+        retry_failed = not is_new and (row["state"] == "failed" or interrupted) and (task is None or task.done())
         if retry_failed:
             self.store.update_order(order["order_id"], state="queued", stage="", note="re-run after failure")
         if is_new or retry_failed:
@@ -733,7 +735,8 @@ class OrderPipeline:
         finally:
             self.deployer.stop(pid, name)
             try:
-                await world.call("practice_reset", {})
+                # Explicitly the practice instance (the factory token's own); never the live one.
+                await world.call("practice_reset", {"instance": "practice"})
                 res["practice_reset"] = "ok"
             except Exception as e:  # noqa: BLE001
                 res["practice_reset"] = f"failed: {e!r:.200}"

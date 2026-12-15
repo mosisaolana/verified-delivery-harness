@@ -100,6 +100,8 @@ class WorldAPI:
     def cents(self) -> bool:
         """True when the world's money tools take integer minor units (the live Sim Hours world does:
         "Minor units (pence, cent)"). Read from payments_refund's schema, so a dollars world still works."""
+        if not self.schemas.get("payments_refund"):
+            return True  # schemas not read (yet): the live world speaks cents; never guess dollars
         amt = ((self.schemas.get("payments_refund") or {}).get("properties") or {}).get("amount") or {}
         return amt.get("type") == "integer" or "minor unit" in str(amt.get("description", "")).lower()
 

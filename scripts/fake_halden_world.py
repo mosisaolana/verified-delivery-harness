@@ -249,6 +249,21 @@ def teamchat_request_approval(channel: str, subject: str, amount: int, reason: s
 
 
 @mcp.tool()
+def teamchat_get_approval(approval_id: str) -> dict:
+    a = W["approvals"].get(approval_id)
+    if not a:
+        return err("not_found")
+    return svc("teamchat_get_approval", {"approval": {"id": approval_id, "status": a.get("status", "pending"),
+                                                      "amount": int(a["amount"] * 100), "subject": a["subject"]}})
+
+
+@mcp.tool()
+def test_decide(approval_id: str, status: str) -> dict:
+    W["approvals"][approval_id]["status"] = status
+    return {"ok": True}
+
+
+@mcp.tool()
 def teamchat_post(channel: str, text: str, idempotency_key: str) -> dict:
     return svc("teamchat_post", {"posted": True})
 
@@ -300,7 +315,9 @@ def test_seed(orders: dict, tickets: dict, returns: dict | None = None, out_of_s
 
 
 @mcp.tool()
-def practice_reset() -> dict:
+def practice_reset(instance: str | None = None) -> dict:
+    if instance not in (None, "practice"):
+        return err("invalid_args", "only the practice instance can be reset")
     W["factory"].append({"tool": "practice_reset"})
     snap = W.get("snapshot")
     if snap:

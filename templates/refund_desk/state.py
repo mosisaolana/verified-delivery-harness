@@ -101,6 +101,14 @@ class State:
                        (state, event_id, time.time(), approval_id))
         return n == 1
 
+    def ticket_for_order(self, order_id):
+        r = self._one("SELECT ticket_id FROM decisions WHERE order_id=? ORDER BY updated_at DESC", (order_id,))
+        return r["ticket_id"] if r else None
+
+    def reopen_approval(self, approval_id) -> None:
+        self._exec("UPDATE approvals SET state='pending', event_id=NULL, decided_at=NULL WHERE approval_id=?",
+                   (approval_id,))
+
     # events
     def seen_event(self, event_id):
         r = self._one("SELECT result_json FROM events WHERE event_id=?", (event_id,))

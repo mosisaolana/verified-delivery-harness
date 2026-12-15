@@ -214,7 +214,8 @@ PARAMS: list[tuple[str, str, Any, str]] = [
     ("late_until_day", r"day\s*\d+\s*(?:-|to|–)\s*(?:day\s*)?(\d+)", 60, "brief's worked example (R2)"),
     ("label_fee", r"\$\s*(\d+(?:\.\d\d)?)\s*label fee", "8.00", "brief's worked example (R5)"),
     ("incomplete_deduction_pct", r"(\d+)\s*%\s*(?:off|deduct)", 15, "brief's worked example (R7)"),
-    ("approval_limit", r"above \$\s*(\d+(?:\.\d\d)?)", "250.00", "brief's worked example (R10)"),
+    ("approval_limit", r"(?:above|over|more than|exceeding|greater than) \$\s*(\d+(?:\.\d\d)?)",
+     "250.00", "brief's worked example (R10)"),
     ("max_returns_90d", r"more than (\d+) returns", 3, "brief's worked example (R11)"),
 ]
 

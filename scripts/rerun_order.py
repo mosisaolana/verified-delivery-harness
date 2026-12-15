@@ -1,4 +1,4 @@
-"""Re-run an order that FAILED, inside the running harness, with the same arguments Sim Hours sent.
+"""Re-run an order that FAILED (or was left half-done by a harness restart), inside the running harness, with the same arguments Sim Hours sent.
 
     python scripts/rerun_order.py halden-order-1
 
