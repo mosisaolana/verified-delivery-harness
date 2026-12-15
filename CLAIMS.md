@@ -26,6 +26,7 @@ no file behind it is removed, not kept.
 | G5 | Change orders for the refund desk are parsed with patterns for the brief's kinds of change (windows, bonus, approval limit); other sentences are recorded as `unparsed` in the mold and not applied. |
 | G7 | The build loop for unknown clients (`build_loop.py`) is tested end to end only with canned model answers (`tests/fake_llm/`); its first run with a real model will be on the Friday scenario or a rehearsal. |
 | G8 | If the builder cannot pass the gate in 4 attempts, the order fails and the product has no live version (no safe fallback yet). |
+| G9 | The gate's end-to-end checks read tickets with keywords, not the model the live app uses, so a model misreading can pass the gate. Two misreadings found in a rehearsal (E4, E9) were fixed in the policy so either reading gives the right result (`checks/halden/test_examples.py`, last two tests). |
 | G6 | Model cost per delivery needs `prices.json` filled from the provider's price page; until then RESULTS.md reports "no price". |
 
 ## Note to a client
