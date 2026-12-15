@@ -1,0 +1,1 @@
+{"kind": "check-kind", "product_id": "check-client-name", "request_id": "check-request_id", "served_by_version": null, "status": "rejected", "summary": "no live version for product 'check-client-name'", "ts": "2026-12-15T13:08:55Z", "virtual_now": "2026-01-05T08:00:00+00:00"}

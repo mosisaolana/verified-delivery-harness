@@ -1,0 +1,1 @@
+{"passed": true, "product_id": "halden-trail", "runs": [{"assertions": [], "calls": {}, "citation_only": [], "exit": 0, "failed": 0, "failures": [], "passed": 29, "run": 1}, {"assertions": [], "calls": {}, "citation_only": [], "exit": 0, "failed": 0, "failures": [], "passed": 29, "run": 2}], "seconds": 47.67, "suite": "halden", "ts": "2026-12-15T14:16:18Z", "version": "v1"}
