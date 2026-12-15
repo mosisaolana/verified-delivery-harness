@@ -47,3 +47,12 @@ def test_frame_dates_conventions():
     assert dt.full_months_between("2024-01-15", "2025-03-10") == 13
     assert dt.full_months_between("2024-03-10", "2025-03-10") == 12
     assert dt.within_days("2025-01-01", "2025-01-31", 30) is True and dt.within_days("2025-01-01", "2025-02-01", 30) is False
+
+
+def test_frame_dates_equal_their_strings():
+    sys.path.insert(0, str(ROOT / "templates" / "rule_app"))
+    import frame_dates as dt
+    x = dt.add_days("2025-03-01", 30)
+    assert x == "2025-03-31" and "2025-03-31" == x and x != "2025-04-01"
+    assert x < "2025-04-01" and dt.add_months("2025-01-31", 1) == "2025-02-28"
+    assert {x: 1}[dt.d("2025-03-31")] == 1 and str(x) == "2025-03-31"

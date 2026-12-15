@@ -11,6 +11,9 @@ money amounts with a model. It calls:
   ctx.pending(approval_id)            on the approval event: {"facts": ..., "decision": ...} or None
   ctx.already_processed(key)          True if mark_processed(key) ran before (duplicate event / repeated request);
   ctx.mark_processed(key, result)     put it in facts["already_processed"] so rules.decide stays pure
+  ctx.record_decision(approval_id, decision) -> the FIRST decision recorded for this approval (None if this is
+                                      the first); put it in facts["previous_decision"]. Same decision again is a
+                                      duplicate (already_processed); a different one is a contradiction.
   ctx.config                          config.json (rule parameters from the mold)
   ctx.now                             the delivery's virtual_now (all date rules use it)
 """
@@ -61,6 +64,13 @@ class Ctx:
     def mark_processed(self, key: str, result: Any = True) -> bool:
         """True the first time for this key (atomic), False if it was already processed."""
         return self.state.put_if_absent(f"done:{key}", result)
+
+    def record_decision(self, approval_id: str, decision: Any) -> Any:
+        """Store the first decision for an approval; return the earlier one (None if this is the first)."""
+        k = f"approval-decision:{approval_id}"
+        if self.state.put_if_absent(k, decision):
+            return None
+        return self.state.get(k)
 
     def looks_like_instructions(self, text: str) -> bool:
         return bool(INSTRUCTION.search(text or ""))

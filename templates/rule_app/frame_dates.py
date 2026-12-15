@@ -6,7 +6,8 @@ parameters say otherwise, e.g. "boundary_inclusive": true):
   - "after N months" / "N months or more"   <=>  at >= add_months(start, N)
   - "within N days of <start>"              <=>  at <= start + N days        (day N is still within)
   - add_months clamps to the month's last day (Jan 31 + 1 month = Feb 28/29).
-Dates are "YYYY-MM-DD" strings (a longer ISO timestamp is cut to its date).
+Dates are "YYYY-MM-DD" strings (a longer ISO timestamp is cut to its date). Helpers return Day, a date that
+also equals its "YYYY-MM-DD" string; decisions should still hold dates as strings (dates.iso(x)).
 """
 from __future__ import annotations
 
@@ -14,21 +15,67 @@ import calendar
 from datetime import date, timedelta
 
 
-def d(x) -> date:
+class Day(date):
+    """A date that also equals its "YYYY-MM-DD" string, so a check comparing a helper's result with the app's
+    string output (or the other way round) compares the day, not the type."""
+
+    def _o(self, other):
+        if isinstance(other, str):
+            try:
+                return date.fromisoformat(other[:10])
+            except ValueError:
+                return None
+        return other if isinstance(other, date) else None
+
+    def __eq__(self, other):
+        o = self._o(other)
+        return NotImplemented if o is None else date.__eq__(date(self.year, self.month, self.day), o)
+
+    def __ne__(self, other):
+        r = self.__eq__(other)
+        return r if r is NotImplemented else not r
+
+    def __lt__(self, other):
+        o = self._o(other)
+        return NotImplemented if o is None else date(self.year, self.month, self.day) < o
+
+    def __le__(self, other):
+        o = self._o(other)
+        return NotImplemented if o is None else date(self.year, self.month, self.day) <= o
+
+    def __gt__(self, other):
+        o = self._o(other)
+        return NotImplemented if o is None else date(self.year, self.month, self.day) > o
+
+    def __ge__(self, other):
+        o = self._o(other)
+        return NotImplemented if o is None else date(self.year, self.month, self.day) >= o
+
+    __hash__ = date.__hash__
+
+    def __str__(self):
+        return self.isoformat()
+
+
+def _day(x: date) -> Day:
+    return Day(x.year, x.month, x.day)
+
+
+def d(x) -> Day:
     if isinstance(x, date):
-        return x
-    return date.fromisoformat(str(x)[:10])
+        return _day(x)
+    return _day(date.fromisoformat(str(x)[:10]))
 
 
 def add_months(start, n: int) -> date:
     s = d(start)
     m = s.month - 1 + n
     y, m = s.year + m // 12, m % 12 + 1
-    return date(y, m, min(s.day, calendar.monthrange(y, m)[1]))
+    return Day(y, m, min(s.day, calendar.monthrange(y, m)[1]))
 
 
 def add_days(start, n: int) -> date:
-    return d(start) + timedelta(days=n)
+    return _day(d(start) + timedelta(days=n))
 
 
 def iso(x) -> str:
