@@ -136,7 +136,13 @@ class OrderPipeline:
             order["product_id"] = order.get("product_id") or slug(order.get("client_name") or order["order_id"])
         is_new = self.store.insert_order_if_new(order)
         row = self.store.get_order(order["order_id"])
-        if is_new:
+        task = self._tasks.get(order["order_id"])
+        # The same order again after it FAILED (and nothing is running for it): work on it again, same answer.
+        # This is how scripts/rerun_order.py recovers a run whose order failed on a harness bug.
+        retry_failed = not is_new and row["state"] == "failed" and (task is None or task.done())
+        if retry_failed:
+            self.store.update_order(order["order_id"], state="queued", stage="", note="re-run after failure")
+        if is_new or retry_failed:
             self._tasks[order["order_id"]] = asyncio.get_running_loop().create_task(self._run(order["order_id"]))
         # The same order_id again (a retry, or the same idempotency key in a new message) gets the SAME answer.
         return {"accepted": True, "product_id": row["product_id"],
