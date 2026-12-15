@@ -20,16 +20,19 @@ class WorldError(RuntimeError):
 
 
 def unwrap(obj: Any) -> Any:
-    """The live Sim Hours world answers {"ok", "data", "error", "grade"}: return data, raise on ok=false."""
-    if isinstance(obj, dict) and "ok" in obj and ("data" in obj or "error" in obj):
-        if obj.get("ok") is False:
-            raise WorldError(json.dumps(obj.get("error") or obj, default=str)[:500])
-        return obj.get("data")
-    # With the app token the same world answers {"status", "replayed", "response", "tool"}.
-    if isinstance(obj, dict) and "response" in obj and "status" in obj:
-        if str(obj.get("status")).lower() not in ("ok", "success", "replayed", "accepted"):
-            raise WorldError(json.dumps(obj.get("error") or obj, default=str)[:500])
-        return obj.get("response")
+    """The live Sim Hours world wraps answers twice: {"ok", "data", "error", "grade"} around
+    {"status", "replayed", "response", "tool"}. Peel every layer; raise on a failed one."""
+    for _ in range(3):
+        if isinstance(obj, dict) and "ok" in obj and ("data" in obj or "error" in obj):
+            if obj.get("ok") is False:
+                raise WorldError(json.dumps(obj.get("error") or obj, default=str)[:500])
+            obj = obj.get("data")
+        elif isinstance(obj, dict) and "response" in obj and "status" in obj:
+            if str(obj.get("status")).lower() not in ("ok", "success", "replayed", "accepted"):
+                raise WorldError(json.dumps(obj.get("error") or obj, default=str)[:500])
+            obj = obj.get("response")
+        else:
+            break
     return obj
 
 

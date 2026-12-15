@@ -113,16 +113,19 @@ class WorldAPI:
         obj = _obj(res)
         if getattr(res, "isError", False):
             raise WorldCallError(json.dumps(obj) if not isinstance(obj, str) else obj)
-        # The live Sim Hours world wraps every answer as {"ok", "data", "error", "grade"}.
-        if isinstance(obj, dict) and "ok" in obj and ("data" in obj or "error" in obj):
-            if obj.get("ok") is False:
-                raise WorldCallError(json.dumps(obj.get("error") or obj, default=str))
-            return obj.get("data")
-        # With the app token it answers {"status", "replayed", "response", "tool"}.
-        if isinstance(obj, dict) and "response" in obj and "status" in obj:
-            if str(obj.get("status")).lower() not in ("ok", "success", "replayed", "accepted"):
-                raise WorldCallError(json.dumps(obj.get("error") or obj, default=str))
-            return obj.get("response")
+        # The live Sim Hours world wraps answers twice: {"ok", "data", "error", "grade"} around
+        # {"status", "replayed", "response", "tool"}. Peel every layer.
+        for _ in range(3):
+            if isinstance(obj, dict) and "ok" in obj and ("data" in obj or "error" in obj):
+                if obj.get("ok") is False:
+                    raise WorldCallError(json.dumps(obj.get("error") or obj, default=str))
+                obj = obj.get("data")
+            elif isinstance(obj, dict) and "response" in obj and "status" in obj:
+                if str(obj.get("status")).lower() not in ("ok", "success", "replayed", "accepted"):
+                    raise WorldCallError(json.dumps(obj.get("error") or obj, default=str))
+                obj = obj.get("response")
+            else:
+                break
         return obj
 
     async def load_schemas(self) -> None:
