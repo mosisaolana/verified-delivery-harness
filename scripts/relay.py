@@ -133,12 +133,29 @@ def tool_output(resp: dict) -> tuple[dict | None, dict | None]:
     return (out if isinstance(out, dict) else {"result": out}), None
 
 
+def call_args(item: dict) -> dict:
+    """The tool's arguments from an inbox item: `args` (as the relay documents), else `arguments`/`input`;
+    a JSON string is decoded; a wrapper like {"arguments": {...}} is unwrapped."""
+    for k in ("args", "arguments", "input", "params"):
+        v = item.get(k)
+        if isinstance(v, str):
+            try:
+                v = json.loads(v)
+            except ValueError:
+                continue
+        if isinstance(v, dict):
+            if set(v) <= {"name", "arguments"} and isinstance(v.get("arguments"), dict):
+                v = v["arguments"]
+            return v
+    return {}
+
+
 async def handle(item: dict, http: httpx.AsyncClient, local: str, secret: str) -> tuple[dict | None, dict | None]:
     kind, mid = item.get("kind"), item["message_id"]
     if kind in ("call", "health"):
         tool = item.get("tool") or "describe"
         rpc = {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
-               "params": {"name": tool, "arguments": item.get("args") or {}}}
+               "params": {"name": tool, "arguments": call_args(item)}}
         try:
             r = await post_local(http, local, secret, json.dumps(rpc).encode(), mid)
             resp = r.json()
@@ -225,6 +242,10 @@ async def main() -> int:
                                 seen[mid] = (output, error)
                                 log(f"{kind} {what} {mid}: {'error ' + error['code'] if error else 'ok'} "
                                     f"in {time.time() - t0:.1f}s")
+                                if error:  # names only, never values: enough to see a shape mismatch
+                                    log(f"   item keys {sorted(item)}; arg keys {sorted(call_args(item))}; "
+                                        f"args type {type(item.get('args')).__name__}; "
+                                        f"message: {error.get('message', '')[:300]}")
                             args = {"message_id": mid, **({"error": error} if error else {"output": output})}
                             rr = _content(await s.call_tool("endpoint_reply", args))
                             status = rr.get("status") if isinstance(rr, dict) else rr
