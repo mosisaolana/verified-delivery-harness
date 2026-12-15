@@ -134,7 +134,9 @@ mold's facts_schema and decision_schema. Rules:
 - Approval-event facts (e.g. approval.decided) carry the original request's facts (amount, member, dates...) next
   to the approval id and decision, as the app stored them; an approved event applies the money action.
 - Use the mold's examples and add boundary cases (exactly-at-limit, one day over, zero, already-used amounts).
-- "rules" in a decision lists the deciding rule ids, also for no-action outcomes. A computed amount of 0 means
+- "rules" in a decision lists every rule that decided any part of the outcome, including a rule that decided an
+  amount is zero or waived, and the rule behind a no-action outcome. Put a citation assert LAST in a test, after
+  the action and amount asserts. A computed amount of 0 means
   the no-money outcome, never a money action of 0.
 - Check only fields named in decision_schema. Compare money with round(x, 2).
 - Money must never exceed what the rules allow: add at least one test per money rule that checks an upper bound.
@@ -151,8 +153,10 @@ interface, and the world's tool list with input schemas. Write three files:
    denied or rejected, move no money. If the event facts carry the original request's fields but no amount,
    recompute the amount from them with the same helper the request used; never escalate an approval event for a
    missing amount. Missing optional fields must not crash it (use facts.get).
-   Every decision's "rules" lists the rule ids that decided it, also for no-op / no-action / reply outcomes (the
-   rule that says nothing happens is still the deciding rule). A money action whose amount comes out as 0 or less
+   Every decision's "rules" lists EVERY rule that decided any part of the outcome: the rule for the action, the
+   rule that set the amount, and also rules that decided an amount is zero, waived or not charged (e.g. a fee rule
+   that does not apply because of time or an exemption is still cited), and the rule behind a no-op / no-action /
+   reply outcome. A money action whose amount comes out as 0 or less
    is not a money action: return the mold's no-money outcome for that rule instead (and move nothing).
    Duplicates: when facts.get("already_processed") is true return the mold's duplicate/no-op decision and move no
    money; decide() keeps no state of its own.

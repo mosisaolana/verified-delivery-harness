@@ -32,6 +32,7 @@ no file behind it is removed, not kept.
 | G10 | Disputes let the examiner rewrite its own checks after seeing what the code returned (never the code). This fixed wrong and ill-posed checks, but an examiner model could also bend a check toward the code. Guards: it must recompute from the mold, may not weaken a money upper bound, the old file is kept and every verdict is recorded (`gate/disputes-*.jsonl`); nobody reviews the verdicts by hand during a run. |
 | G11 | The frame's approval dedup and `ctx.pending` / `already_processed` helpers have no automated end-to-end test yet; they are exercised only by rehearsals. |
 | G12 | Model thinking mode is off by default for speed (DeepSeek V4 builder attempts went from 4–6 minutes to under a minute). Whether thinking improves first-attempt pass rates was not measured. |
+| G13 | A money check that fails only on its final rule citation does not block a release (DESIGN.md, release rule); the app then gives the right money with an incomplete list of rules applied, recorded as `citation_only` in `gate/<product>.jsonl`. |
 | G6 | Model cost per delivery needs `prices.json` filled from the provider's price page; until then RESULTS.md reports "no price". |
 
 ## Note to a client

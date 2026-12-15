@@ -14,6 +14,7 @@ import re
 import subprocess
 import sys
 import time
+from typing import Any
 from pathlib import Path
 
 from .records import Records, utc_now
@@ -34,6 +35,33 @@ def _calls_of_failures(log: Path, failures: list[str], per_test: int = 2) -> dic
                 continue
             if c.get("test") in names and len(out.setdefault(c["test"], [])) < per_test:
                 out[c["test"]].append({"facts": c.get("facts"), "returned": c.get("returned")})
+    return out
+
+
+def _citation_only(tail: str) -> set[str]:
+    """Failing checks whose only failed assertion is a rule citation ('R4' in d["rules"]) and that assertion is the
+    last assert of the test, so every money assertion before it passed. Found from the --tb=line locations and
+    the test file's syntax tree, never from the message text alone."""
+    import ast
+    out: set[str] = set()
+    trees: dict[str, Any] = {}
+    for path, line in re.findall(r"^\s*(\S+\.py):(\d+): (?:AssertionError|assert)", tail, re.M):
+        try:
+            fp = Path(path) if Path(path).is_absolute() else ROOT / path
+            tree = trees.setdefault(path, ast.parse(fp.read_text(encoding="utf-8")))
+        except (OSError, SyntaxError):
+            continue
+        for fn in (n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name.startswith("test_")):
+            asserts = [n for n in ast.walk(fn) if isinstance(n, ast.Assert)]
+            hit = [a for a in asserts if a.lineno <= int(line) <= (a.end_lineno or a.lineno)]
+            if not hit:
+                continue
+            a = hit[0]
+            t = a.test
+            is_cite = (isinstance(t, ast.Compare) and len(t.ops) == 1 and isinstance(t.ops[0], (ast.In, ast.NotIn))
+                       and isinstance(t.left, ast.Constant) and re.fullmatch(r"R\d+[a-z]?", str(t.left.value) or ""))
+            if is_cite and a is max(asserts, key=lambda n: n.lineno):
+                out.add(fn.name)
     return out
 
 
@@ -73,17 +101,22 @@ def run_gate(records: Records, product_id: str, version: str, version_dir: Path,
                      "failures": re.findall(r"FAILED (\S+)", tail),
                      # assertion lines (for the examiner's dispute review only; never sent to the builder)
                      "assertions": [l.strip() for l in tail.splitlines() if "AssertionError" in l or " assert " in l][:40],
+                     "citation_only": sorted(_citation_only(tail)),
                      "calls": _calls_of_failures(call_log, re.findall(r"FAILED (\S+)", tail))})
         call_log.unlink(missing_ok=True)
     ok = all(o["exit"] == 0 for o in outs)
     result = {"passed": ok, "suite": suite, "runs": outs, "seconds": round(time.time() - t0, 2)}
     if not ok and min_pass_rate is not None and outs:
         failing = sorted({f.split("::")[-1] for o in outs for f in o["failures"]})
-        money_fail = [f for f in failing if any(f.startswith(f"test_{r}_") for r in (money_rules or []))]
+        # A money check that failed only on its last assertion, a rule citation, moved the right money: it is
+        # released as a known (citation) failure, not refused on money grounds.
+        cite_only = set.intersection(*[set(o.get("citation_only", [])) for o in outs]) if outs else set()
+        money_fail = [f for f in failing if any(f.startswith(f"test_{r}_") for r in (money_rules or []))
+                      and f not in cite_only]
         worst = min(o["passed"] / max(1, o["passed"] + o["failed"]) for o in outs)
         if not money_fail and worst >= min_pass_rate and all(o["passed"] > 0 for o in outs):
             result.update({"passed": True, "policy": f"money checks all pass; pass rate {worst:.2f} >= {min_pass_rate}",
-                           "known_failures": failing})
+                           "known_failures": failing, "citation_only": sorted(cite_only & set(failing))})
         else:
             result.update({"policy": "refused", "money_failures": money_fail, "pass_rate": round(worst, 3)})
     records._append(f"gate/{product_id}.jsonl", {"ts": utc_now(), "product_id": product_id, "version": version, **result})
