@@ -94,6 +94,14 @@ fix is in the harness, not in one product:
   first attempt is a repair whatever the failure count. If v1 is the safe fallback, the change starts from the
   refused generated code (`refused-v1`) and removes `FALLBACK.md`. The release notes start with "SAFE FALLBACK" and `FALLBACK.md` says why.
   A refused change order still leaves the previous version live. `HARNESS_SAFE_FALLBACK=0` turns it off.
+- **Repairs see the change, the config and the missing citation.** config.json is synced from the mold's
+  parameters after every build and repair (a change order's new values reach the code even when a repair only
+  edits rules.py); the repair prompt lists the changed rules and parameters with `change_effective_from` and the
+  config keys; the bug report says that a failing `test_R<id>_...` whose outcome already looks right is missing
+  R<id> in "rules". Rules that restate another carry `"refines"` in the mold, and the checks count either id as
+  cited (`conftest.py`). The analyst amends an existing rule rather than adding a restating one.
+- **Zero, not null.** A money action (`apply_*`) that charges nothing is read by the checks as amount 0.0; the
+  builder and examiner are told the same convention.
 - **Output conventions.** Every decision cites its deciding rule, also on no-action outcomes, and a money
   action of $0 is returned as the no-money outcome.
 - **Release rule:** every check of a money rule passes in both gate runs and at least 90% of all checks pass;

@@ -51,7 +51,10 @@ PART 2 keys (you are given part 1): facts_schema, facts_by_kind, decision_schema
 "rules": [{"id": "R1", "text": "precise rule with numbers", "source": {"person_id": "...", "question_n": n} or null,
   "default": true|false, "money": true|false, "reason": "why this rule / why this default"}] - every rule that
   decides an outcome, each testable. If the client's brief numbers or names its own rules, use THEIR ids and order
-  (one mold rule per client rule; split one only as R3a, R3b) so the ids are stable and traceable to the client. "money": true when the rule decides an amount, an approval, or whether money
+  (one mold rule per client rule; split one only as R3a, R3b) so the ids are stable and traceable to the client.
+  ONE rule per business clause: when a later answer refines or confirms a rule you already have (a formula, a
+  boundary, an exemption), amend that rule's text instead of adding a new id. If you still write a separate rule
+  for the same clause, give it "refines": "<id of the rule it restates>". "money": true when the rule decides an amount, an approval, or whether money
   moves (these checks must always pass before release).
 "parameters": {"name": {"value": ..., "rule": "R?", "default": true|false, "source": {...} or null}} - every number
   a policy change could touch. Date limits follow the frame's convention ("within the first N months" = before
@@ -100,7 +103,9 @@ Then judge:
   "already_processed": true instead of calling twice), so a test whose facts lack what any correct implementation needs (e.g. an
   approval event without the original request's amount or fields) must be rewritten to pass them (the app stores
   them with the approval request and passes them back in the facts, see facts_by_kind/flow). Rewrite it to match.
-  Also "fix": a check that asserts a citation of a process rule (signature, idempotency key format, reply timing)
+  Also "fix": a check that requires one rule id where another rule states the same clause (e.g. a follow-up rule
+  restating a formula): accept either id, e.g. assert {"R4", "R19"} & set(d["rules"]);
+  a check that asserts a citation of a process rule (signature, idempotency key format, reply timing)
   instead of its effect; a check whose needed number is only inside free text; a check comparing a date object
   with a string field (use dates.iso); a contradiction check that sends "already_processed": true.
 - "drop": the mold does not decide this case, or two tests contradict each other and the mold cannot settle it.
@@ -150,6 +155,8 @@ mold's facts_schema and decision_schema. Rules:
 - Approval-event facts (e.g. approval.decided) carry the original request's facts (amount, member, dates...) next
   to the approval id and decision, as the app stored them; an approved event applies the money action.
 - Use the mold's examples and add boundary cases (exactly-at-limit, one day over, zero, already-used amounts).
+- Money fields: when a rule decides a fee, refund or charge, "amount" is a number, 0.0 when nothing is charged or
+  refunded (waived, exempt, free); null only for decisions with no money question at all.
 - "rules" in a decision lists every rule that decided any part of the outcome, including a rule that decided an
   amount is zero or waived, and the rule behind a no-action outcome. Put a citation assert LAST in a test, after
   the action and amount asserts. A computed amount of 0 means
@@ -187,6 +194,8 @@ interface, and the world's tool list with input schemas. Write three files:
    money; when facts.get("previous_decision") is set and differs from facts["decision"], it is a contradiction:
    follow the mold (usually escalate), never a duplicate. decide() keeps no state of its own and never parses
    free text: numbers from the customer's message arrive as their own facts (the handler reads them with ctx.read).
+   Money: when a rule decides a fee, refund or charge, "amount" is a number, 0.0 when nothing is charged
+   (waived, exempt, free medical freeze); null only when no money question applies.
    Dates in the decision are "YYYY-MM-DD" strings (dates.iso). 0 is a value, not a missing field: test
    `facts.get(x) is None`, never `not facts.get(x)` (0 closed days means a $0 refund, i.e. the no-money outcome).
    "Missing information" rules: use ONLY `from frame_facts import missing_required` (missing_required(facts) ->
@@ -231,7 +240,8 @@ Frame conventions the fix must follow: date rules use ONLY frame_dates (dates.wi
 False at exactly N months; dates.within_days includes day N); 0 is a value (test `is None`), and a computed amount
 of 0 gives the no-money outcome; facts.get("already_processed") -> duplicate no-op; facts.get("previous_decision")
 different from facts["decision"] -> contradiction (not a duplicate); numbers come from their own fact fields,
-never from free text; cite every rule that decided the action, amount or date.
+never from free text; cite every rule that decided the action, amount or date; when a rule decides a fee or
+refund, "amount" is a number (0.0 when waived/exempt/free), never null.
 Reply with the COMPLETE new version of each top-level function (or constant) of rules.py you change, and nothing
 you do not change, in one block:
 === DEFS: rules.py ===
@@ -287,6 +297,19 @@ def apply_defs(src: str, text: str) -> tuple[str, int, list[str]]:
             src = "\n".join(lines)
             applied += 1
     return src, applied, problems
+
+
+def sync_config(repo: Path, mold: dict) -> None:
+    """config.json holds every mold parameter by name with the mold's value (the mold is the source; a change
+    order's new parameters must reach the code even when a repair only edits rules.py). Other keys are kept."""
+    path = repo / "config.json"
+    try:
+        cfg = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    except ValueError:
+        cfg = {}
+    for k, v in (mold.get("parameters") or {}).items():
+        cfg[k] = v.get("value") if isinstance(v, dict) and "value" in v else v
+    path.write_text(json.dumps(cfg, indent=2) + "\n", encoding="utf-8")
 
 
 def _def_name(node) -> str | None:
@@ -377,6 +400,8 @@ class BuildLoop:
             new["parameters"] = got["parameters"]
         new["examples"] = list(mold.get("examples") or []) + list(got.get("new_examples") or [])
         new["decisions"] = list(mold.get("decisions") or []) + list(got.get("decisions_added") or [])
+        new["change_orders"] = list(mold.get("change_orders") or []) + [
+            {"order_id": ctx["oid"], "text": change_text, "effective_from": effective_from}]
         params = new.setdefault("parameters", {})
         params.setdefault("change_effective_from", {"value": effective_from, "default": False,
                                                     "source": {"change_order": ctx["oid"]}})
@@ -558,6 +583,7 @@ class BuildLoop:
             if name in files:
                 (repo / name).write_text(files[name], encoding="utf-8")
                 written.append(name)
+        sync_config(repo, mold)
         self._ledger(ctx, "implement", "builder", usage, t0, "ok" if written else "no files",
                      notes=f"wrote {written}" + (" (retry with feedback)" if feedback else ""))
         return usage
@@ -569,9 +595,23 @@ class BuildLoop:
         import time
         t0 = time.time()
         spec = self.facts_spec(ctx["pid"], mold)
-        visible = {k: mold.get(k) for k in ("rules", "parameters", "facts_schema", "decision_schema", "clarifications")}
+        visible = {k: mold.get(k) for k in ("rules", "parameters", "facts_schema", "decision_schema", "clarifications",
+                                            "change_orders")}
         cur = (repo / "rules.py").read_text(encoding="utf-8")
+        sync_config(repo, mold)
+        changed = [r for r in mold.get("rules", []) if isinstance(r, dict) and r.get("changed_by")]
+        changed_p = {k: v for k, v in (mold.get("parameters") or {}).items() if isinstance(v, dict) and
+                     (v.get("changed_by") or k == "change_effective_from")}
+        change_note = ("" if not (changed or changed_p) else
+                       "\n\nCHANGE ORDER IN EFFECT (implement it; the code may still have only the old behaviour): "
+                       "requests opened at or after parameters.change_effective_from follow these changed rules and "
+                       "parameters, earlier requests keep the old ones (compare the request's own opening time, "
+                       "facts \"opened_at\" or else \"now\", using the full timestamp when one is given):\n" +
+                       json.dumps({"rules": changed, "parameters": changed_p}, indent=1) +
+                       "\nconfig.json already holds every mold parameter by name (CONFIG KEYS below).")
         user = ("MOLD:\n" + json.dumps(visible, indent=1) + "\n\nFACTS SPEC:\n" + json.dumps(spec) +
+                change_note + "\n\nCONFIG KEYS: " + ", ".join(sorted(json.loads((repo / "config.json").read_text()
+                                                                                or "{}"))) +
                 "\n\nCURRENT rules.py:\n" + cur + "\n\nBUG REPORT:\n" + feedback +
                 (f"\n\nEARLIER REPAIRS OF THIS CODE THAT DID NOT WORK (try a different fix):\n{history}" if history else ""))
         text, usage = await self.llm.chat("repair", REPAIR, user)
@@ -591,6 +631,7 @@ class BuildLoop:
                 (repo / "config.json").write_text(files["config.json"], encoding="utf-8")
             except ValueError:
                 pass
+        sync_config(repo, mold)
         self._ledger(ctx, "implement", "repair", usage, t0, "ok" if ok else "no edit applied",
                      notes=f"{applied} edits applied, {len(failed)} did not match; "
                            f"rules.py {len(cur.splitlines())} -> {len(new.splitlines())} lines" +
@@ -623,6 +664,11 @@ _mod = importlib.util.module_from_spec(_spec)
 sys.modules["product_rules"] = _mod
 _spec.loader.exec_module(_mod)
 _real_decide = _mod.decide
+try:  # rules that restate another rule ("refines" in the mold) count as cited when the rule they restate is
+    _MOLD = json.loads((PRODUCT_DIR / "mold.json").read_text())
+    _ALIAS = {r["id"]: r["refines"] for r in _MOLD.get("rules", []) if isinstance(r, dict) and r.get("refines")}
+except (OSError, ValueError, KeyError, TypeError):
+    _ALIAS = {}
 try:
     import frame_dates as dates  # the frame's date helpers (harness-owned, same file the app uses)
 except ImportError:  # a product built before the helpers existed
@@ -635,6 +681,14 @@ def decide(facts, config):
     """Calls the product's decide() and, for the gate, records the input and the output per test (never the
     expected value) so the builder can be told what its code returned for which input."""
     out = _real_decide(facts, config)
+    if isinstance(out, dict) and out.get("amount") is None and str(out.get("action", "")).startswith("apply_"):
+        out = {**out, "amount": 0.0}  # frame convention: a money action that charges nothing has amount 0.0
+    if _ALIAS and isinstance(out, dict) and isinstance(out.get("rules"), list):
+        cited = set(out["rules"])
+        extra = [a for a, b in _ALIAS.items() if (b in cited or a in cited) and a not in cited] + \
+                [b for a, b in _ALIAS.items() if a in cited and b not in cited]
+        if extra:
+            out = {**out, "rules": list(out["rules"]) + sorted(set(extra))}
     if _LOG:
         test = os.environ.get("PYTEST_CURRENT_TEST", "?").split("::")[-1].split(" ")[0]
         with open(_LOG, "a", encoding="utf-8") as f:

@@ -390,7 +390,10 @@ class OrderPipeline:
                           "that rule and treat every other field as optional. For approval events, recompute the "
                           "amount from the request facts they carry.")
                          if "missing" in json.dumps(best.get("calls") or {}, default=str).lower() else "") +
-                        "\nRe-read those rules in the mold, including boundaries (inclusive/exclusive), rounding and "
+                        ("\nA check named test_R<id>_... expects rule R<id> to decide part of its outcome: where your "
+                     "decision already looks right for that input, R<id> is missing from \"rules\" - cite it (also "
+                     "when R<id> refines or restates another rule you cite).") +
+                    "\nRe-read those rules in the mold, including boundaries (inclusive/exclusive), rounding and "
                         "which parameter applies. Change only what those rules need: every other check passes now.")
 
         deadline = time.time() + float(os.environ.get("HARNESS_BUILD_DEADLINE_S", "900"))
