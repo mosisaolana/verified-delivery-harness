@@ -3,7 +3,7 @@
     python scripts/redo_tickets.py            # every ticket the app answered "send your order number"
     python scripts/redo_tickets.py TK-101 ... # only these
 
-Each ticket goes through deliver once more with a new request_id ("redo:<ticket>") and the same virtual time
+Each ticket goes through deliver once more with a new request_id ("redo:<ticket>:<unix time>", so a second redo is not answered from the cache) and the same virtual time
 it first arrived at. Tickets that truly lack an order number get the same decision again, and their reply
 carries the same idempotency key, so the customer is not asked twice.
 """
@@ -33,7 +33,7 @@ print(f"{files[-1].name}: redoing {len(want)} tickets")
 secret = os.environ.get("HARNESS_SECRET", "")
 for tid in want:
     r = first.get(tid, {})
-    args = {"product_id": r.get("product_id", "halden-trail"), "request_id": f"redo:{tid}", "kind": "ticket.created",
+    args = {"product_id": r.get("product_id", "halden-trail"), "request_id": f"redo:{tid}:{int(time.time())}", "kind": "ticket.created",
             "payload": {"ticket_id": tid}, "virtual_now": r.get("virtual_now")}
     body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
                        "params": {"name": "deliver", "arguments": {k: v for k, v in args.items() if v}}}).encode()
