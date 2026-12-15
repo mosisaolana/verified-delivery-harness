@@ -475,7 +475,8 @@ class BuildLoop:
             changed = True
         self.records._append(f"gate/disputes-{ctx['pid']}.jsonl", {"ts": utc_now(), "order_id": ctx["oid"],
                                                                      "failing": failing, "verdicts": verdicts,
-                                                                     "tests_changed": changed})
+                                                                     "tests_changed": changed,
+                                                                     **({} if verdicts else {"answer_head": text[:1500]})})
         self._ledger(ctx, "examine", "examiner", usage, t0, "dispute",
                      notes=f"{len(verdicts)} verdicts; tests changed: {changed}")
         return verdicts

@@ -511,6 +511,12 @@ class OrderPipeline:
                                  "answer": answer})
                         (repo / "mold.json").write_text(json.dumps(mold, indent=2) + "\n", encoding="utf-8")
                         verdicts = await loop.dispute(ctx, mold, suite, related, assertions, people, calls)
+                    from collections import Counter
+                    tally = Counter(str(v.get("verdict", "?")) for v in verdicts)
+                    self._set(oid, "building", "dispute", "examiner verdicts: " + (", ".join(
+                        f"{k} {c}" for k, c in sorted(tally.items())) or "none parsed (answer not understood)") +
+                        ("" if ask_person or not tally.get("ask") else "; 'ask' verdicts need the client, not "
+                         "reachable here"))
                     if any(v.get("verdict") in ("fix", "drop") for v in verdicts):
                         continue  # re-run the gate on the same commit with the corrected checks
                 break
