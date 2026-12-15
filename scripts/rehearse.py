@@ -105,8 +105,9 @@ async def run(world_name: str) -> None:
                              stdout=logf, stderr=subprocess.STDOUT)
     env = {**os.environ, "HARNESS_SECRET": SECRET, "PORT": str(hp), "HARNESS_WORKDIR": str(work / "w"),
            "HARNESS_RECORDS_DIR": str(work / "records"), "PYTHONPATH": str(ROOT / "src")}
-    for k in ("HARNESS_GH_APP_ID", "SIMHOURS_GIT_REMOTE"):  # rehearsals never create real repos
-        env.pop(k, None)
+    # Rehearsals never create real repos or issues. Empty values (not removed ones): the harness
+    # reads .env with setdefault, so an empty value keeps .env's GitHub App settings switched off.
+    env.update({"HARNESS_GH_APP_ID": "", "HARNESS_GH_ORG": "", "SIMHOURS_GIT_REMOTE": ""})
     harness = subprocess.Popen([sys.executable, "-m", "harness"], env=env, stdout=logf, stderr=subprocess.STDOUT)
     print(f"Server logs: {work / 'processes.log'}")
     url, wurl = f"http://127.0.0.1:{hp}/mcp", f"http://127.0.0.1:{wp}/mcp"

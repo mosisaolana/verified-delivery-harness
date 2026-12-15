@@ -179,7 +179,8 @@ def decide(order: Order | None, facts: Facts, returns_last_90: int, config: dict
     window = refund_window_days(cfg, order.delivered_on)
     late_until = int(cfg["late_until_day"])
     halden_error = facts.condition in ("defective", "damaged_on_arrival", "wrong_item")
-    defective = facts.condition == "defective"
+    # "Arrived cracked/broken" is a defect for R3 (the brief's E4: replacement first, free label).
+    defective = facts.condition in ("defective", "damaged_on_arrival")
 
     # R3: defects are covered for a year, worn or not, final sale or not. Replacement first.
     if defective:
@@ -249,7 +250,9 @@ def _money_plan(order: Order, items: list[ReturnItem], lines: dict[str, Line], f
         value = _item_value(line, it)
         if it.part and line.kit_parts and "R12" not in rules:
             rules.append("R12")
-        if facts.missing_parts and not halden_error:  # R7: 15% off the incomplete item
+        # R7: 15% off an item returned without parts it was sold with. Returning one part of a kit on
+        # purpose is R12, not an incomplete return.
+        if facts.missing_parts and not halden_error and not it.part:
             value = money(value * (Decimal(100) - Decimal(str(cfg["incomplete_deduction_pct"]))) / 100)
             if "R7" not in rules:
                 rules.append("R7")

@@ -100,8 +100,10 @@ SYSTEM = (
     '"items": list of {"line_id": one of the given line ids, "part": kit part name or null} the customer is returning; '
     '"wants": one of refund|credit|exchange|replacement|unknown; '
     '"condition": one of unused|used|defective|damaged_on_arrival|wrong_item '
-    "(defective = failed in normal use; damaged_on_arrival = arrived broken; used = worn/used and not defective); "
-    '"missing_parts": true if returned without parts it came with; '
+    "(defective = failed in normal use or arrived broken/cracked; damaged_on_arrival = the parcel arrived damaged in "
+    "transit; used = worn/used and not defective); "
+    '"missing_parts": true only if an item comes back without accessories or pieces it was sold with '
+    "(returning just one part of a kit on purpose, and keeping the rest, is NOT missing parts); "
     '"declines_replacement": true if they refuse a replacement; '
     '"injury_or_safety": true if anyone was hurt or there was a safety incident (fire, burn, leak causing danger); '
     '"legal_threat": true if they threaten legal action; '

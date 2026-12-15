@@ -87,7 +87,8 @@ class GitHubApp:
 
     def push(self, repo_dir: Path, name: str) -> None:
         url = f"https://x-access-token:{self.token()}@github.com/{self.org}/{name}.git"
-        subprocess.run(["git", "-C", str(repo_dir), "push", "--force-with-lease", url, "HEAD:main"],
+        # The harness owns this repo and rebuilds it per run; --force replaces history from an earlier run.
+        subprocess.run(["git", "-C", str(repo_dir), "push", "--force", url, "HEAD:main"],
                        check=True, capture_output=True, text=True)
 
 

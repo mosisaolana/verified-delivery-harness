@@ -154,3 +154,17 @@ def test_same_inputs_same_plan(policy, config):
     o = order(policy, price="420", delivered="2026-11-28")
     a = [policy.decide(o, facts(policy, BEFORE), 0, config).to_dict() for _ in range(5)]
     assert all(x == a[0] for x in a)
+
+
+# ---- readings a model may give (found in a rehearsal with DeepSeek) --------
+def test_E4_arrived_cracked_read_as_damaged_on_arrival_still_replacement(policy, config):
+    o = order(policy, price="45", delivered="2026-12-10", shipping="6.95")
+    pl = policy.decide(o, facts(policy, "2026-12-11T09:00:00Z", condition="damaged_on_arrival"), 0, config)
+    assert pl.outcome == "replacement" and pl.fallback.total == D("51.95")
+
+
+def test_E9_kit_part_read_as_missing_parts_no_R7(policy, config):
+    o = order(policy, price="120", delivered="2026-12-02", kit=[("pot", "80"), ("pan", "60")])
+    f = facts(policy, BEFORE, items=[policy.ReturnItem("L1", part="pan")], missing_parts=True)
+    pl = policy.decide(o, f, 0, config)
+    assert pl.total == D("43.43") and "R7" not in pl.rules
