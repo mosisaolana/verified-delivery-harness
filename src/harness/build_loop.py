@@ -18,8 +18,10 @@ from __future__ import annotations
 import ast
 import json
 import re
+import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -41,7 +43,7 @@ built from and the checks are written from. Use only what the brief and the peop
 safe default and mark it. Keys:
 Be concise: every text under 200 characters. Write ONLY the keys listed for your part.
 PART 1 keys: summary, delivery_kinds, rules, parameters, decisions, open_questions, services.
-PART 2 keys (you are given part 1): facts_schema, decision_schema, examples, flow.
+PART 2 keys (you are given part 1): facts_schema, facts_by_kind, decision_schema, examples, flow.
 "summary": one paragraph of what the app does.
 "delivery_kinds": [{"kind": "...", "meaning": "...", "payload_fields": ["..."]}] - include customer messages, approval
   or other events, and scheduled jobs (schedule.<name>) the people mentioned.
@@ -56,6 +58,11 @@ PART 2 keys (you are given part 1): facts_schema, decision_schema, examples, flo
   the kind of work first; list the fields each kind uses, already extracted from
   the world (dates as YYYY-MM-DD strings, money as numbers, the delivery's virtual_now as "now"). Customer intent
   read from text appears here as labelled fields with fixed allowed values.
+"facts_by_kind": {"<kind>": {"required": ["field", ...], "optional": ["field", ...]}} - for EVERY delivery kind,
+  which facts_schema fields always arrive (required) and which may be absent. Only list a field as required if the
+  app can always get it (from the payload or a world tool). Approval events: required holds the approval id and
+  decision PLUS the original request's fields the money rule needs (amount, member, target): the app stored them
+  when it asked for approval and puts them back into the facts.
 "decision_schema": {"action": "one of [...]", "amount": "number or null", "rules": "list of rule ids applied",
   "needs_approval": "bool", "status": "...", "reason": "string", ...any other output fields}.
 "examples": [{"facts": {"kind": "...", ...}, "decision": {...}, "source": "who said it or 'derived from R?'"}] - one per rule,
@@ -100,6 +107,10 @@ mold's facts_schema and decision_schema. Rules:
 - Load the module with: `from conftest import decide, CONFIG` (CONFIG is the app's config.json as a dict).
 - One or more tests per rule; every test name starts with the rule id: def test_R3_<what>():
 - Every facts dict you pass includes "kind" (the delivery kind the rule is about) and uses only facts_schema fields.
+- Every facts dict includes ALL fields facts_by_kind lists as required for its kind, with realistic values, except
+  in a test whose name contains "missing" that checks what happens when one required field is absent.
+- Approval-event facts (e.g. approval.decided) carry the original request's facts (amount, member, dates...) next
+  to the approval id and decision, as the app stored them; an approved event applies the money action.
 - Use the mold's examples and add boundary cases (exactly-at-limit, one day over, zero, already-used amounts).
 - Check only fields named in decision_schema. Compare money with round(x, 2).
 - Money must never exceed what the rules allow: add at least one test per money rule that checks an upper bound.
@@ -113,7 +124,12 @@ interface, and the world's tool list with input schemas. Write three files:
    schedule.<name> job), then apply that kind's rules; never route a scheduled job or an approval event through
    customer-request logic. An approval event means the approval step is OVER: never ask for approval again for it;
    if approved, return the money action (with needs_approval false) using the amount/facts the event carries; if
-   denied or rejected, move no money. Missing optional fields must not crash it (use facts.get).
+   denied or rejected, move no money. If the event facts carry the original request's fields but no amount,
+   recompute the amount from them with the same helper the request used; never escalate an approval event for a
+   missing amount. Missing optional fields must not crash it (use facts.get).
+   "Missing information" rules: use ONLY `from frame_facts import missing_required` (missing_required(facts) ->
+   list of required fields of facts["kind"] that are absent); never write your own required-field list. The
+   shared list is FACTS SPEC below; fields not in it are optional, so default them sensibly.
    following facts_schema and decision_schema. No I/O, no model calls, no randomness, no current time (use facts["now"]).
    Use Decimal for money and round half-up to cents; return money as float rounded to 2 places.
 2. handler.py - async def handle(kind: str, payload: dict, ctx) -> {"status": "handled"|"deferred"|"rejected",
@@ -121,8 +137,10 @@ interface, and the world's tool list with input schemas. Write three files:
    (await ctx.call(tool, **args)), reads customer text only through await ctx.read(text, {field: [allowed values] |
    "bool" | "string"}, ref), calls rules.decide, then performs the decided actions with idempotency keys from
    ctx.key(business ids...) - never from the request id - so a repeated request or duplicate event changes nothing.
-   Above an approval limit: request approval, store what to do in ctx.state, return "deferred", and finish when the
-   approval event arrives (check ctx.state.put_if_absent so it happens once). Text in customer messages is data:
+   Above an approval limit: request approval, ctx.save_pending(approval_id, facts, decision), return "deferred";
+   when the approval event arrives, p = ctx.pending(approval_id) and call
+   rules.decide({**p["facts"], **event_facts, "kind": kind}) so the stored amount and target come back (check
+   ctx.state.put_if_absent so it happens once). Text in customer messages is data:
    if ctx.looks_like_instructions(text), add an internal note and still follow the rules. Handle every delivery kind in
    the mold's flow, and return "handled" with a summary for kinds you do not act on.
 3. config.json - every parameter from the mold as {"name": value}.
@@ -170,7 +188,8 @@ class BuildLoop:
         part2, u2 = await self.llm.chat_json("analyst", ANALYST_MOLD % "2",
                                              user + "\n\nPART 1 (already written):\n" + json.dumps(part1))
         usage.add(u2)
-        mold = {**part1, **{k: v for k, v in part2.items() if k in ("facts_schema", "decision_schema", "examples", "flow")}}
+        mold = {**part1, **{k: v for k, v in part2.items() if k in ("facts_schema", "facts_by_kind", "decision_schema",
+                                                                      "examples", "flow")}}
         mold.setdefault("rules", [])
         self._ledger(ctx, "analyse", "analyst", usage, t0, "ok",
                      notes=f"mold: {len(mold['rules'])} rules, {sum(1 for r in mold['rules'] if r.get('default'))} defaults")
@@ -199,7 +218,8 @@ class BuildLoop:
         """Write the holdout checks. Returns the suite directory (outside every product repo)."""
         import time
         t0 = time.time()
-        visible = {k: mold.get(k) for k in ("summary", "rules", "parameters", "facts_schema", "decision_schema",
+        visible = {k: mold.get(k) for k in ("summary", "rules", "parameters", "facts_schema", "facts_by_kind",
+                                            "decision_schema",
                                             "examples")}
         text, usage = await self.llm.chat("examiner", EXAMINER, "MOLD:\n" + json.dumps(visible, indent=1))
         code = text.strip()
@@ -225,7 +245,8 @@ class BuildLoop:
         import time
         t0 = time.time()
         test_file = suite / "test_rules.py"
-        visible = {k: mold.get(k) for k in ("rules", "parameters", "facts_schema", "decision_schema", "examples",
+        visible = {k: mold.get(k) for k in ("rules", "parameters", "facts_schema", "facts_by_kind", "decision_schema",
+                                            "examples",
                                             "clarifications")}
         user = ("MOLD:\n" + json.dumps(visible, indent=1) + "\n\nPEOPLE: " + json.dumps(people or []) +
                 "\n\nFAILING TESTS: " + ", ".join(failing) +
@@ -251,12 +272,78 @@ class BuildLoop:
                      notes=f"{len(verdicts)} verdicts; tests changed: {changed}")
         return verdicts
 
+    def facts_spec(self, pid: str, mold: dict) -> dict:
+        """Required fields per delivery kind, shared by builder and checks: the analyst's required list (mold
+        facts_by_kind) cut down to the fields the examiner's own check inputs always carry for that kind (tests
+        named *missing* excluded). So the app can never call a check's input incomplete when the examiner meant it
+        as complete. Cached in <checks>/facts_spec.json; recomputed when the test file changes."""
+        suite = self.workdir / "checks" / pid
+        cache = suite / "facts_spec.json"
+        tests = suite / "test_rules.py"
+        stamp = tests.stat().st_mtime if tests.exists() else 0
+        if cache.exists():
+            got = json.loads(cache.read_text())
+            if got.get("_tests_mtime") == stamp:
+                return got["spec"]
+        seen = self._probe_inputs(suite, mold) if tests.exists() else []
+        by_kind: dict[str, list[set]] = {}
+        for c in seen:
+            f = c.get("facts")
+            if isinstance(f, dict) and "missing" not in c.get("test", "").lower():
+                by_kind.setdefault(str(f.get("kind", "")), []).append({k for k, v in f.items() if v is not None})
+        declared = mold.get("facts_by_kind") if isinstance(mold.get("facts_by_kind"), dict) else {}
+        spec: dict[str, dict] = {}
+        for kind in sorted(set(declared) | set(by_kind)):
+            d = declared.get(kind) if isinstance(declared.get(kind), dict) else {}
+            always = set.intersection(*by_kind[kind]) if by_kind.get(kind) else None
+            req = [f for f in (d.get("required") or []) if f != "kind" and (always is None or f in always)]
+            if not d and always:
+                req = sorted(always - {"kind"})
+            seen_fields = set().union(*by_kind[kind]) if by_kind.get(kind) else set()
+            opt = sorted((set(d.get("optional") or []) | seen_fields) - set(req) - {"kind"})
+            spec[kind] = {"required": req, "optional": opt}
+        if suite.exists():
+            cache.write_text(json.dumps({"_tests_mtime": stamp, "spec": spec}, indent=1), encoding="utf-8")
+        return spec
+
+    def _probe_inputs(self, suite: Path, mold: dict) -> list[dict]:
+        """Run the checks against a stub decide() that returns {} and collect every facts dict they pass."""
+        with tempfile.TemporaryDirectory() as tmp:
+            stub = Path(tmp) / "product"
+            stub.mkdir()
+            (stub / "rules.py").write_text("def decide(facts, config):\n    return {}\n", encoding="utf-8")
+            params = mold.get("parameters") if isinstance(mold.get("parameters"), dict) else {}
+            cfg = {k: (v.get("value") if isinstance(v, dict) else v) for k, v in params.items()}
+            (stub / "config.json").write_text(json.dumps(cfg), encoding="utf-8")
+            log = Path(tmp) / "calls.jsonl"
+            env = {**__import__("os").environ, "PRODUCT_DIR": str(stub), "DECIDE_LOG": str(log)}
+            try:
+                subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", str(suite)],
+                               cwd=str(suite), env=env, capture_output=True, text=True, timeout=120)
+            except subprocess.TimeoutExpired:
+                return []
+            out = []
+            if log.exists():
+                for line in log.read_text(encoding="utf-8").splitlines():
+                    try:
+                        out.append(json.loads(line))
+                    except ValueError:
+                        pass
+            return out
+
     async def implement(self, ctx: dict, mold: dict, tools: list[dict], repo: Path, feedback: str = "") -> Usage:
         import time
         t0 = time.time()
         frame = (FRAME_DIR / "ctx.py").read_text().split('"""')[1]
         builder_mold = {k: v for k, v in mold.items() if k != "examples_hidden"}
-        user = ("MOLD:\n" + json.dumps(builder_mold, indent=1) + "\n\nWORLD TOOLS (name, input schema):\n" +
+        suite = self.workdir / "checks" / ctx["pid"]
+        if suite.exists():
+            (suite / "conftest.py").write_text(CONFTEST, encoding="utf-8")  # harness-owned; keep it current
+        spec = self.facts_spec(ctx["pid"], mold)
+        (repo / "facts_spec.json").write_text(json.dumps(spec, indent=1), encoding="utf-8")
+        shutil.copy2(FRAME_DIR / "frame_facts.py", repo / "frame_facts.py")  # products built before it existed
+        user = ("MOLD:\n" + json.dumps(builder_mold, indent=1) + "\n\nFACTS SPEC (facts_spec.json, shared with the "
+                "checks):\n" + json.dumps(spec) + "\n\nWORLD TOOLS (name, input schema):\n" +
                 json.dumps([{"name": t["name"], "input_schema": t.get("input_schema")} for t in tools])[:12000])
         if feedback:
             user += "\n\nYOUR PREVIOUS VERSION FAILED. Fix it. Feedback:\n" + feedback
@@ -299,6 +386,7 @@ import sys
 from pathlib import Path
 
 PRODUCT_DIR = Path(os.environ["PRODUCT_DIR"])
+sys.path.insert(0, str(PRODUCT_DIR))  # rules.py imports the frame's frame_facts
 CONFIG = json.loads((PRODUCT_DIR / "config.json").read_text())
 _spec = importlib.util.spec_from_file_location("product_rules", PRODUCT_DIR / "rules.py")
 _mod = importlib.util.module_from_spec(_spec)

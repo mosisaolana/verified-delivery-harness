@@ -7,6 +7,8 @@ money amounts with a model. It calls:
   ctx.key(*parts)                     deterministic idempotency key from business ids (never request_id)
   await ctx.read(text, fields, ref)   model labels for customer text, closed schema, text treated as data
   ctx.state.get/put/put_if_absent     durable state shared by all versions
+  ctx.save_pending(approval_id, facts, decision)   before asking for approval: store the request's facts
+  ctx.pending(approval_id)            on the approval event: {"facts": ..., "decision": ...} or None
   ctx.config                          config.json (rule parameters from the mold)
   ctx.now                             the delivery's virtual_now (all date rules use it)
 """
@@ -43,6 +45,13 @@ class Ctx:
     @staticmethod
     def key(*parts: Any) -> str:
         return ":".join(str(p) for p in parts)
+
+    def save_pending(self, approval_id: str, facts: dict, decision: dict | None = None) -> None:
+        """Store what an approval is for, so the approval event can finish it (amount, member, target...)."""
+        self.state.put(f"pending:{approval_id}", {"facts": facts, "decision": decision or {}})
+
+    def pending(self, approval_id: str) -> dict | None:
+        return self.state.get(f"pending:{approval_id}")
 
     def looks_like_instructions(self, text: str) -> bool:
         return bool(INSTRUCTION.search(text or ""))

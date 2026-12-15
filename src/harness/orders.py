@@ -433,6 +433,11 @@ class OrderPipeline:
                         ("\nInputs in failing checks and what your decide() returned (these returns are wrong for "
                          "the rule named in the check):\n" + json.dumps(best.get("calls") or {}, default=str)[:6000]
                          if best.get("calls") else "") +
+                        (("\nSeveral failing inputs were answered as 'missing information' although every "
+                          "required field in FACTS SPEC is present: use only frame_facts.missing_required(facts) for "
+                          "that rule and treat every other field as optional. For approval events, recompute the "
+                          "amount from the request facts they carry.")
+                         if "missing" in json.dumps(best.get("calls") or {}, default=str).lower() else "") +
                         "\nRe-read those rules in the mold, including boundaries (inclusive/exclusive), rounding and "
                         "which parameter applies. Change only what those rules need: every other check passes now.")
         if best["commit"] and best["commit"] != commit:
