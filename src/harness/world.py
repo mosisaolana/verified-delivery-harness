@@ -25,6 +25,11 @@ def unwrap(obj: Any) -> Any:
         if obj.get("ok") is False:
             raise WorldError(json.dumps(obj.get("error") or obj, default=str)[:500])
         return obj.get("data")
+    # With the app token the same world answers {"status", "replayed", "response", "tool"}.
+    if isinstance(obj, dict) and "response" in obj and "status" in obj:
+        if str(obj.get("status")).lower() not in ("ok", "success", "replayed", "accepted"):
+            raise WorldError(json.dumps(obj.get("error") or obj, default=str)[:500])
+        return obj.get("response")
     return obj
 
 

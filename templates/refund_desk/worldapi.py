@@ -118,6 +118,11 @@ class WorldAPI:
             if obj.get("ok") is False:
                 raise WorldCallError(json.dumps(obj.get("error") or obj, default=str))
             return obj.get("data")
+        # With the app token it answers {"status", "replayed", "response", "tool"}.
+        if isinstance(obj, dict) and "response" in obj and "status" in obj:
+            if str(obj.get("status")).lower() not in ("ok", "success", "replayed", "accepted"):
+                raise WorldCallError(json.dumps(obj.get("error") or obj, default=str))
+            return obj.get("response")
         return obj
 
     async def load_schemas(self) -> None:

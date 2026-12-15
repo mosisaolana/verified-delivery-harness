@@ -45,6 +45,13 @@ async def main() -> None:
                 except Exception as e:  # noqa: BLE001
                     o = f"ERROR {type(e).__name__}: {e}"
                 print(f"\n== payments_get_order {order_id} ->\n{redact(o)}")
+            cust = (out.get("ticket") or {}).get("customer") if isinstance(out, dict) else None
+            if cust:
+                try:
+                    c = await api._raw("helpdesk_customer_returns", {"customer": cust, "days": 90})
+                except Exception as e:  # noqa: BLE001
+                    c = f"ERROR {type(e).__name__}: {e}"
+                print(f"\n== helpdesk_customer_returns {cust} ->\n{redact(c)}")
 
 
 asyncio.run(main())
