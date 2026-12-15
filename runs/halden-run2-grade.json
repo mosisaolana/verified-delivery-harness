@@ -1,0 +1,8 @@
+{
+  "source": "Sim Hours endpoint run list on Mosisa's account, screenshot runs/halden-run2-grade.png (product halden-trail, closed, assignment, 12/15/2026 7:35:36 PM Addis time)",
+  "run_id": "01a27a8f-3a3c-73a2-864c-f1e2906e5338",
+  "scenario": "TRP2 Week 2 Interim: The Halden Trail Run (graded attempt 2)",
+  "grade": {"composite": 97, "tier": "high", "axes": null},
+  "axes_note": "per-axis scores not yet copied; add them from the run's grade page when available",
+  "what_we_saw": "deliveries/01a27a8f-3a3c-73a2-864c-f1e2906e5338.jsonl on Mosisa's PC: 42 items answered, 0 failed; change order parsed with nothing unparsed; v2 switched live with no failed deliveries"
+}
