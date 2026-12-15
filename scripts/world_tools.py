@@ -20,6 +20,8 @@ async def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--app", action="store_true")
     ap.add_argument("--order", default=None)
+    ap.add_argument("--call", nargs="*", default=None,
+                    help="read-only tools to call and print, e.g. --call view policy_list")
     a = ap.parse_args()
     load_dotenv()
     db = sqlite3.connect(str(Settings().workdir / "harness.db"))
@@ -30,8 +32,16 @@ async def main() -> None:
     print(f"order {oid}; world keys {sorted(w)}; mcp_url {w.get('mcp_url')}; inbound_url "
           f"{'set' if w.get('inbound_url') else 'none'}")
     world = World(w["mcp_url"], w.get("app_token" if a.app else "factory_token", ""))
+    if a.call is not None:
+        for name in a.call or ["view", "policy_list"]:
+            try:
+                out = await world.call(name, {})
+            except Exception as e:  # noqa: BLE001
+                out = f"ERROR {e!r}"
+            print(f"\n== {name} ->\n{json.dumps(out, indent=1, default=str)}")
+        return
     for t in await world.list_tools():
-        print(f"\n== {t['name']}\n{(t['description'] or '').strip()[:600]}\ninput: {json.dumps(t['input_schema'])[:800]}")
+        print(f"\n== {t['name']}\n{(t['description'] or '').strip()}\ninput: {json.dumps(t['input_schema'])}")
 
 
 asyncio.run(main())
