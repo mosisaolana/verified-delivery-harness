@@ -114,6 +114,8 @@ def normalize_order(raw: Any) -> tuple[P.Order, list[dict]] | None:
         return None
     o = raw.get("order") if isinstance(raw.get("order"), dict) else raw
     lines_raw = _get(o, "lines", "items", "line_items", default=[]) or []
+    if isinstance(lines_raw, dict):  # the live world keys lines by line id: {"L1": {...}, "SHIP": {...}}
+        lines_raw = [{"line_id": k, **v} if isinstance(v, dict) else v for k, v in lines_raw.items()]
     lines, plain = [], []
     shipping = _get(o, "shipping_fee", "shipping", default=None)
     ship_line = None
