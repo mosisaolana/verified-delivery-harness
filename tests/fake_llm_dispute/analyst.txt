@@ -1,0 +1,9 @@
+{"summary": "Decide late-fee waiver requests.",
+ "delivery_kinds": [{"kind": "ticket.created", "meaning": "customer asks to waive a late fee", "payload_fields": ["ticket_id", "fee", "account_age_days"]}],
+ "rules": [{"id": "R1", "text": "Waive the fee when the account is older than 365 days.", "source": null, "default": true, "reason": "test"},
+           {"id": "R2", "text": "Waivers above $50 need approval.", "source": null, "default": true, "reason": "test"}],
+ "parameters": {"min_age_days": {"value": 365, "rule": "R1", "default": true}, "approval_limit": {"value": 50, "rule": "R2", "default": true}},
+ "facts_schema": {"fee": "number", "account_age_days": "int", "now": "YYYY-MM-DD"},
+ "decision_schema": {"action": "one of [waive, decline]", "amount": "number", "needs_approval": "bool", "rules": "list"},
+ "examples": [{"facts": {"fee": 20, "account_age_days": 400}, "decision": {"action": "waive", "amount": 20, "needs_approval": false}}],
+ "flow": {"ticket.created": ["decide", "reply"]}, "services": [], "decisions": [], "open_questions": []}

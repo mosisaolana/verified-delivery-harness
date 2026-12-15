@@ -65,6 +65,22 @@ PART 2 keys (you are given part 1): facts_schema, decision_schema, examples, flo
 "open_questions": ["defaults the client should confirm"].
 Reply with the JSON object only."""
 
+EXAMINER_DISPUTE = """You are the examiner. You wrote the checks below from the MOLD. The builder's code (which you never see)
+keeps failing some of them. Re-read the mold and judge each FAILING test on its own: is it a faithful, unambiguous
+reading of the mold's rules and parameters? The assertion lines show what the code returned.
+- "keep": the test is right; the builder must fix the code.
+- "fix": the test misreads the mold (wrong boundary, wrong rounding, a field the decision_schema does not define, or
+  a case the mold leaves open); rewrite it to match the mold.
+- "drop": the mold does not decide this case at all, or two tests contradict each other and the mold cannot settle it.
+- "ask": only the client can settle it (e.g. is "within 12 months" inclusive?); give "person_id" (from the PEOPLE
+  list) and one short "question". The answer will be added to the mold and you will be asked again.
+Check that all tests for the same rule agree with each other at boundaries (exactly at a limit, one day over).
+If the mold has CLARIFICATIONS, they override your earlier reading. Never weaken a money upper-bound check. Reply with one JSON line {"verdicts": [{"test": "...", "verdict":
+"keep|fix|drop|ask", "reason": "...", "person_id": "...", "question": "..."}]} and then, only if anything changed, the whole updated test file as
+=== FILE: test_rules.py ===
+<content>
+=== END ==="""
+
 ANALYST_CHANGE = """You are the analyst. The client sent a CHANGE ORDER for a live app. Update the MOLD (JSON below) so it
 describes the app after the change. Requests that arrive after the change's time (given) follow the new rules;
 requests opened before it keep the old ones: express this with a parameter or rule that compares the request's own
@@ -191,6 +207,38 @@ class BuildLoop:
         self.records._append(f"gate/coverage-{ctx['pid']}.jsonl", {"ts": utc_now(), "order_id": ctx["oid"],
                                                                      "covered": covered, "missing": missing})
         return suite
+
+    async def dispute(self, ctx: dict, mold: dict, suite: Path, failing: list[str], assertions: list[str],
+                      people: list[dict] | None = None) -> list[dict]:
+        """The examiner re-reads tests the builder keeps failing. The builder never sees this exchange."""
+        import time
+        t0 = time.time()
+        test_file = suite / "test_rules.py"
+        visible = {k: mold.get(k) for k in ("rules", "parameters", "facts_schema", "decision_schema", "examples",
+                                            "clarifications")}
+        user = ("MOLD:\n" + json.dumps(visible, indent=1) + "\n\nPEOPLE: " + json.dumps(people or []) +
+                "\n\nFAILING TESTS: " + ", ".join(failing) +
+                "\n\nASSERTION LINES:\n" + "\n".join(assertions) + "\n\nCURRENT TEST FILE:\n" + test_file.read_text())
+        text, usage = await self.llm.chat("examiner", EXAMINER_DISPUTE, user)
+        first = text.strip().splitlines()[0] if text.strip() else "{}"
+        try:
+            verdicts = parse_json(first).get("verdicts", [])
+        except ValueError:
+            verdicts = []
+        files = parse_files(text)
+        changed = False
+        if "test_rules.py" in files and _compiles(files["test_rules.py"]) and \
+                any(v.get("verdict") in ("fix", "drop") for v in verdicts):
+            old = test_file.read_text()
+            (suite / f"test_rules.v{int(time.time())}.py.bak").write_text(old, encoding="utf-8")  # keep history
+            test_file.write_text(files["test_rules.py"], encoding="utf-8")
+            changed = True
+        self.records._append(f"gate/disputes-{ctx['pid']}.jsonl", {"ts": utc_now(), "order_id": ctx["oid"],
+                                                                     "failing": failing, "verdicts": verdicts,
+                                                                     "tests_changed": changed})
+        self._ledger(ctx, "examine", "examiner", usage, t0, "dispute",
+                     notes=f"{len(verdicts)} verdicts; tests changed: {changed}")
+        return verdicts
 
     async def implement(self, ctx: dict, mold: dict, tools: list[dict], repo: Path, feedback: str = "") -> Usage:
         import time

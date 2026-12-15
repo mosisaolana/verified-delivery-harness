@@ -1,0 +1,21 @@
+from conftest import decide, CONFIG
+
+
+def test_R1_old_account_waived():
+    d = decide({"fee": 20, "account_age_days": 400, "now": "2026-12-18"}, CONFIG)
+    assert d["action"] == "waive" and round(d["amount"], 2) == 20.0
+
+
+def test_R1_new_account_declined():
+    d = decide({"fee": 20, "account_age_days": 365, "now": "2026-12-18"}, CONFIG)
+    assert d["action"] == "decline" and d["amount"] == 0
+
+
+def test_R2_above_limit_needs_approval():
+    d = decide({"fee": 60, "account_age_days": 400, "now": "2026-12-18"}, CONFIG)
+    assert d["needs_approval"] is True
+
+
+def test_R2_exactly_limit_no_approval():
+    d = decide({"fee": 50, "account_age_days": 400, "now": "2026-12-18"}, CONFIG)
+    assert d["needs_approval"] is True  # misreads the mold: exactly $50 does not need approval

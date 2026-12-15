@@ -46,6 +46,7 @@ def prices() -> dict[str, Any]:
 class LLM:
     def __init__(self, gateway: dict | None = None):
         self.cfg = modelcfg.resolve(gateway)
+        self._fake_calls: dict[str, int] = {}
 
     @property
     def available(self) -> bool:
@@ -60,8 +61,10 @@ class LLM:
         max_tokens = min(max_tokens or 8000, int(os.environ.get("HARNESS_MAX_OUTPUT_TOKENS", "8000")))
         model = self.model_for(role)
         fake = os.environ.get("HARNESS_FAKE_LLM")
-        if fake:  # tests: canned answers per role, from a directory
-            text = (Path(fake) / f"{role}.txt").read_text(encoding="utf-8")
+        if fake:  # tests: canned answers per role, from a directory (<role>.<n>.txt for the n-th call, else <role>.txt)
+            n = self._fake_calls[role] = self._fake_calls.get(role, 0) + 1
+            nth = Path(fake) / f"{role}.{n}.txt"
+            text = (nth if nth.exists() else Path(fake) / f"{role}.txt").read_text(encoding="utf-8")
             return text, Usage(model="fake", tokens_in=len(user) // 4, tokens_out=len(text) // 4, cost_usd=0.0)
         body: dict[str, Any] = {"model": model, "temperature": 0, "max_tokens": max_tokens,
                                 "messages": [{"role": "system", "content": system},

@@ -46,3 +46,27 @@ async def test_unknown_client_build_loop(tmp_path):
         assert m["mutants"] > 0 and m["caught"] >= 1
     finally:
         h.terminate(); world.terminate()
+
+
+async def test_examiner_dispute_fixes_a_wrong_check(tmp_path):
+    """A check that misreads the mold fails twice; the examiner reviews it, fixes it, and the build goes live.
+    The builder's code never changes and never sees the check."""
+    hp, wp = free_port(), free_port()
+    env = {**os.environ, "HARNESS_SECRET": SECRET, "HARNESS_WORKDIR": str(tmp_path / "w"),
+           "HARNESS_RECORDS_DIR": str(tmp_path / "rec"), "PORT": str(hp), "PYTHONPATH": str(ROOT / "src"),
+           "HARNESS_FAKE_LLM": str(ROOT / "tests" / "fake_llm_dispute")}
+    world = subprocess.Popen([sys.executable, str(ROOT / "scripts" / "fake_world.py")], env={**os.environ, "PORT": str(wp)})
+    h = subprocess.Popen([sys.executable, "-m", "harness"], env=env)
+    try:
+        wait_up(f"http://127.0.0.1:{hp}/healthz"); wait_up(f"http://127.0.0.1:{wp}/mcp")
+        url = f"http://127.0.0.1:{hp}/mcp"
+        await call(url, SECRET, "submit_order", {"order_id": "d1", "run_id": "rd", "kind": "new_product",
+                                                 "client_name": "Fee Desk", "request_text": "waive late fees",
+                                                 "world": {"mcp_url": f"http://127.0.0.1:{wp}/mcp", "factory_token": "f"}})
+        st = await wait_state(url, "d1", "live", timeout=120)
+        assert st["state"] == "live", st
+        disputes = [json.loads(l) for l in (tmp_path / "rec" / "gate" / "disputes-fee-desk.jsonl").read_text().splitlines()]
+        assert disputes[0]["tests_changed"] is True
+        assert disputes[0]["verdicts"][0]["verdict"] == "fix"
+    finally:
+        h.terminate(); world.terminate()

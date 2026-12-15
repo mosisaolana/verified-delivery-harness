@@ -311,13 +311,40 @@ class OrderPipeline:
                                           f"{len(qa)} questions asked)")
         git(repo, "add", "-A")
         git(repo, "commit", "-m", f"mold for order {oid} ({issue})\n\nIssue: {issue}\nRun: {run_id}")
-        commit = await self._implement_until_green(ctx, loop, mold, tools, repo, suite, issue, "v1")
+        commit = await self._implement_until_green(ctx, loop, mold, tools, repo, suite, issue, "v1",
+                                                   people=discovery.people_of(brief),
+                                                   ask_person=self._asker(world, pid, oid, qa))
         return commit, issue, suite
 
+    def _asker(self, world: World, pid: str, oid: str, qa: list[dict]):
+        async def ask(person_id: str, question: str) -> str:
+            if len(qa) >= discovery.MAX_QUESTIONS:
+                return "[question budget used up]"
+            try:
+                ans = discovery.answer_text(await world.call("world_ask", {"person_id": person_id, "question": question}))
+            except Exception as e:  # noqa: BLE001
+                ans = f"[no answer: {e}]"
+            entry = {"kind": "qa", "n": len(qa) + 1, "person_id": person_id, "question": question, "answer": ans,
+                     "asked_by": "examiner-dispute"}
+            self.records.conversation(product_id=pid, order_id=oid, entry=entry)
+            qa.append(entry)
+            return ans
+        return ask
+
     async def _implement_until_green(self, ctx: dict, loop: BuildLoop, mold: dict, tools: list[dict], repo: Path,
-                                     suite: Path, issue: str, version: str, attempts: int = 4) -> str:
+                                     suite: Path, issue: str, version: str, attempts: int = 6,
+                                     people: list[dict] | None = None, ask_person=None) -> str:
+        """Builder attempts until the examiner's checks pass.
+
+        Builder feedback: failing test names plus the text of the rules they cover (never expected values).
+        When the same tests fail twice in a row, the examiner reviews them against the mold (dispute) and may fix
+        a test that misreads it; the builder never sees that exchange. Every step is in the ledger and gate/.
+        """
         oid, run_id, pid = ctx["oid"], ctx["run_id"], ctx["pid"]
-        feedback = ""
+        rules_by_id = {r.get("id"): r.get("text", "") for r in mold.get("rules", []) if isinstance(r, dict)}
+        feedback, disputes = "", 0
+        fail_count: dict[str, int] = {}
+        reviewed: set[str] = set()
         commit = git(repo, "rev-parse", "HEAD")
         for n in range(1, attempts + 1):
             self._set(oid, "building", "implement", f"builder attempt {n}")
@@ -332,17 +359,49 @@ class OrderPipeline:
                 self.records.stage(product_id=pid, order_id=oid, run_id=run_id, stage="evaluate", harness="smoke",
                                    model=None, started=time.time(), outcome="fail", commit=commit, notes=err[-500:])
                 continue
-            probe = self.deployer.export_commit(repo, commit, pid, f"{version}-try{n}")
-            t0 = time.time()
-            res = await asyncio.to_thread(run_gate, self.records, pid, f"{version}-try{n}", probe, suite, 1)
-            self.records.stage(product_id=pid, order_id=oid, run_id=run_id, stage="evaluate", harness="examiner",
-                               model=None, started=t0, outcome="pass" if res["passed"] else "fail", commit=commit,
-                               notes=json.dumps(res.get("runs"))[:800])
-            if res["passed"]:
-                return commit
-            failing = sorted({f.split("::")[-1] for r in res.get("runs", []) for f in r.get("failures", [])})
-            # Names only: the builder learns which rules fail, never the expected values.
-            feedback = "These checks failed (names only): " + ", ".join(failing[:30])
+            while True:
+                probe = self.deployer.export_commit(repo, commit, pid, f"{version}-try{n}")
+                t0 = time.time()
+                res = await asyncio.to_thread(run_gate, self.records, pid, f"{version}-try{n}", probe, suite, 1)
+                self.records.stage(product_id=pid, order_id=oid, run_id=run_id, stage="evaluate", harness="examiner",
+                                   model=None, started=t0, outcome="pass" if res["passed"] else "fail", commit=commit,
+                                   notes=json.dumps([{k: r[k] for k in ("passed", "failed", "failures")}
+                                                     for r in res.get("runs", [])])[:800])
+                if res["passed"]:
+                    return commit
+                failing = sorted({f.split("::")[-1] for r in res.get("runs", []) for f in r.get("failures", [])})
+                for f in failing:
+                    fail_count[f] = fail_count.get(f, 0) + 1
+                # A test failed in two attempts (also when the builder flip-flops between two tests of one rule):
+                # the examiner reviews the tests against the mold, may ask the client, and may fix or drop tests.
+                suspects = sorted(f for f in failing if fail_count[f] >= 2 and f not in reviewed)
+                if suspects and disputes < 3:
+                    disputes += 1
+                    rule_ids = {m for f in suspects for m in re.findall(r"test_(R\d+)", f)}
+                    related = sorted({f for f in fail_count if any(f.startswith(f"test_{i}_") for i in rule_ids)})
+                    reviewed.update(related)
+                    self._set(oid, "building", "dispute", f"examiner reviewing {', '.join(related)}")
+                    assertions = [a for r in res.get("runs", []) for a in r.get("assertions", [])]
+                    verdicts = await loop.dispute(ctx, mold, suite, related, assertions, people)
+                    asks = [v for v in verdicts if v.get("verdict") == "ask" and v.get("person_id") and v.get("question")]
+                    if asks and ask_person:
+                        for v in asks[:3]:
+                            answer = await ask_person(v["person_id"], v["question"])
+                            mold.setdefault("clarifications", []).append(
+                                {"rule_tests": v.get("test"), "person_id": v["person_id"], "question": v["question"],
+                                 "answer": answer})
+                        (repo / "mold.json").write_text(json.dumps(mold, indent=2) + "\n", encoding="utf-8")
+                        verdicts = await loop.dispute(ctx, mold, suite, related, assertions, people)
+                    if any(v.get("verdict") in ("fix", "drop") for v in verdicts):
+                        continue  # re-run the gate on the same commit with the corrected checks
+                break
+            ids = sorted({m for f in failing for m in re.findall(r"test_(R\d+)", f)})
+            clar = [c for c in mold.get("clarifications", [])]
+            feedback = ("These checks failed (names only): " + ", ".join(failing[:30]) +
+                        "\nRules they cover:\n" + "\n".join(f"{i}: {rules_by_id.get(i, '?')}" for i in ids) +
+                        ("\nClient clarifications:\n" + json.dumps(clar) if clar else "") +
+                        "\nRe-read those rules in the mold, including boundaries (inclusive/exclusive), rounding and "
+                        "which parameter applies.")
         return commit
 
     def _first_order(self, pid: str) -> dict[str, Any] | None:

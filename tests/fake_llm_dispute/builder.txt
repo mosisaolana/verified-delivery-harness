@@ -1,0 +1,24 @@
+=== FILE: rules.py ===
+def decide(facts, config):
+    if facts["account_age_days"] > config["min_age_days"]:
+        amount = float(facts["fee"])
+        return {"action": "waive", "amount": amount, "needs_approval": amount > config["approval_limit"], "rules": ["R1", "R2"]}
+    return {"action": "decline", "amount": 0, "needs_approval": False, "rules": ["R1"]}
+=== END ===
+=== FILE: handler.py ===
+import rules
+
+
+def entity_of(kind, payload):
+    return str(payload.get("ticket_id") or kind)
+
+
+async def handle(kind, payload, ctx):
+    if not kind.startswith("ticket"):
+        return {"status": "handled", "summary": f"no action for {kind}"}
+    d = rules.decide({"fee": payload.get("fee", 0), "account_age_days": payload.get("account_age_days", 0), "now": ctx.now}, ctx.config)
+    return {"status": "deferred" if d["needs_approval"] else "handled", "summary": f"{d['action']} {d['amount']}"}
+=== END ===
+=== FILE: config.json ===
+{"min_age_days": 365, "approval_limit": 50}
+=== END ===
