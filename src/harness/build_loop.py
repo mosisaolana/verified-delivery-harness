@@ -30,7 +30,7 @@ from .records import Records, utc_now
 
 ROOT = Path(__file__).resolve().parents[2]
 FRAME_DIR = ROOT / "templates" / "rule_app"
-FRAME_FILES = ("app.py", "ctx.py", "state.py", "worldapi.py", "frame_facts.py")
+FRAME_FILES = ("app.py", "ctx.py", "state.py", "worldapi.py", "frame_facts.py", "frame_dates.py")
 
 # ------------------------------------------------------------------ prompts
 ANALYST_FOLLOWUP = """You are the analyst of a software delivery team. A client wants an app. You have the client's
@@ -53,7 +53,8 @@ PART 2 keys (you are given part 1): facts_schema, facts_by_kind, decision_schema
   decides an outcome, each testable. "money": true when the rule decides an amount, an approval, or whether money
   moves (these checks must always pass before release).
 "parameters": {"name": {"value": ..., "rule": "R?", "default": true|false, "source": {...} or null}} - every number
-  a policy change could touch.
+  a policy change could touch. Date limits follow the frame's convention ("within the first N months" = before
+  start + N months; "within N days" includes day N); if the people said otherwise, add "<name>_inclusive": true/false.
 "facts_schema": {"field": "type and meaning"} - the inputs rules.decide(facts, config) needs. It MUST include
   "kind" (the delivery kind, e.g. "ticket.created", "approval.decided", "schedule.<name>") so decide() can branch on
   the kind of work first; list the fields each kind uses, already extracted from
@@ -82,7 +83,9 @@ EXAMINER_DISPUTE = """You are the examiner. You wrote the checks below from the 
 keeps failing some of them. Do NOT assume your test is right. For EACH failing test, in its "work" field:
   1. copy the exact input facts the test passes (given under FAILING CALLS),
   2. apply the mold's rules and parameters to that input step by step (dates: count the months/days explicitly
-     from the input dates and "now"; money: show the arithmetic),
+     from the input dates and "now" with the frame's conventions: "within the first N months" means
+     now < start + N calendar months, so exactly N months later is NOT within; "within N days" includes day N;
+     money: show the arithmetic),
   3. state the expected decision you get, then compare it with what the test asserts and what the code returned.
 Then judge:
 - "keep": your recomputation agrees with the test and not with the code. The builder must fix the code.
@@ -115,7 +118,12 @@ parameters), "new_examples" (examples for changed rules, at most 6), "decisions_
 EXAMINER = """You are an independent examiner. You did not write the app and will never see its code. From the MOLD
 below, write pytest checks for the function rules.decide(facts: dict, config: dict) -> dict whose interface is the
 mold's facts_schema and decision_schema. Rules:
-- Load the module with: `from conftest import decide, CONFIG` (CONFIG is the app's config.json as a dict).
+- Load the module with: `from conftest import decide, CONFIG, dates` (CONFIG is the app's config.json as a dict).
+- Never do month or day arithmetic by hand: build test dates and expected dates with the frame helpers
+  `dates.add_months(start, n)`, `dates.add_days(start, n)`, `dates.iso(x)`, and follow their conventions:
+  "within the first N months" means now < add_months(start, N) (exactly N months later is NOT within);
+  "within N days" includes day N; unless the mold's rules or parameters say otherwise. Boundary tests: exactly at
+  add_months(start, N), and one day before it.
 - One or more tests per rule; every test name starts with the rule id: def test_R3_<what>():
 - Every facts dict you pass includes "kind" (the delivery kind the rule is about) and uses only facts_schema fields.
 - Every facts dict includes ALL fields facts_by_kind lists as required for its kind, with realistic values, except
@@ -152,6 +160,9 @@ interface, and the world's tool list with input schemas. Write three files:
    list of required fields of facts["kind"] that are absent); never write your own required-field list. The
    shared list is FACTS SPEC below; fields not in it are optional, so default them sensibly.
    following facts_schema and decision_schema. No I/O, no model calls, no randomness, no current time (use facts["now"]).
+   Dates: `import frame_dates as dates` and use ONLY dates.within_months / within_days / add_months / add_days /
+   full_months_between / days_between / iso for date rules (conventions in the frame interface: "within the first
+   N months" means now < add_months(start, N); "within N days" includes day N), never your own month math.
    Use Decimal for money and round half-up to cents; return money as float rounded to 2 places.
 2. handler.py - async def handle(kind: str, payload: dict, ctx) -> {"status": "handled"|"deferred"|"rejected",
    "summary": str} and def entity_of(kind, payload) -> str. It gathers facts from the payload and world tools
@@ -250,7 +261,7 @@ class BuildLoop:
             code = code.split("\n", 1)[1].rsplit("```", 1)[0]
         suite = self.workdir / "checks" / ctx["pid"]
         suite.mkdir(parents=True, exist_ok=True)
-        (suite / "conftest.py").write_text(CONFTEST, encoding="utf-8")
+        (suite / "conftest.py").write_text(CONFTEST.replace("@FRAME_DIR@", str(FRAME_DIR)), encoding="utf-8")
         ok = _compiles(code)
         (suite / "test_rules.py").write_text(code if ok else "def test_examiner_output_invalid():\n    assert False\n",
                                              encoding="utf-8")
@@ -346,11 +357,12 @@ class BuildLoop:
     async def implement(self, ctx: dict, mold: dict, tools: list[dict], repo: Path, feedback: str = "") -> Usage:
         import time
         t0 = time.time()
-        frame = (FRAME_DIR / "ctx.py").read_text().split('"""')[1]
+        frame = ((FRAME_DIR / "ctx.py").read_text().split('"""')[1] + "\nframe_dates.py:\n" +
+                 (FRAME_DIR / "frame_dates.py").read_text().split('"""')[1])
         builder_mold = {k: v for k, v in mold.items() if k != "examples_hidden"}
         suite = self.workdir / "checks" / ctx["pid"]
         if suite.exists():
-            (suite / "conftest.py").write_text(CONFTEST, encoding="utf-8")  # harness-owned; keep it current
+            (suite / "conftest.py").write_text(CONFTEST.replace("@FRAME_DIR@", str(FRAME_DIR)), encoding="utf-8")  # harness-owned; keep it current
         spec = self.facts_spec(ctx["pid"], mold)
         (repo / "facts_spec.json").write_text(json.dumps(spec, indent=1), encoding="utf-8")
         for f in FRAME_FILES:  # the frame is harness-owned: keep products built with an older frame current
@@ -406,6 +418,11 @@ _mod = importlib.util.module_from_spec(_spec)
 sys.modules["product_rules"] = _mod
 _spec.loader.exec_module(_mod)
 _real_decide = _mod.decide
+try:
+    import frame_dates as dates  # the frame's date helpers (harness-owned, same file the app uses)
+except ImportError:  # a product built before the helpers existed
+    sys.path.append(r"@FRAME_DIR@")
+    import frame_dates as dates  # noqa: F401
 _LOG = os.environ.get("DECIDE_LOG")
 
 

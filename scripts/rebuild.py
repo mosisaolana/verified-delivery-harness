@@ -55,6 +55,10 @@ async def main() -> None:
     mold = json.loads((repo / "mold.json").read_text())
     money = [r.get("id") for r in mold.get("rules", []) if isinstance(r, dict) and r.get("money")]
 
+    from harness.build_loop import CONFTEST, FRAME_DIR
+    if isinstance(suite, Path) and suite.exists():  # harness-owned: bring an older run's conftest up to date
+        (suite / "conftest.py").write_text(CONFTEST.replace("@FRAME_DIR@", str(FRAME_DIR)), encoding="utf-8")
+
     if a.gate_only or a.dispute:
         deployer = Deployer(work)
         commit = git(repo, "rev-parse", "HEAD")

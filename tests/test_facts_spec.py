@@ -35,3 +35,15 @@ def test_spec_splits_by_intent_and_frame_reads_it(tmp_path, monkeypatch):
     for c in CALLS:
         missing = m.missing_required(c["facts"])
         assert bool(missing) == ("missing" in c["test"]), (c["test"], missing)
+
+
+def test_frame_dates_conventions():
+    sys.path.insert(0, str(ROOT / "templates" / "rule_app"))
+    import frame_dates as dt
+    assert dt.add_months("2024-01-31", 1).isoformat() == "2024-02-29"
+    assert dt.within_months("2024-03-10", "2025-03-09", 12) is True
+    assert dt.within_months("2024-03-10", "2025-03-10", 12) is False  # exactly 12 months: not within
+    assert dt.within_months("2024-01-15", "2025-03-10", 12) is False  # 14 months
+    assert dt.full_months_between("2024-01-15", "2025-03-10") == 13
+    assert dt.full_months_between("2024-03-10", "2025-03-10") == 12
+    assert dt.within_days("2025-01-01", "2025-01-31", 30) is True and dt.within_days("2025-01-01", "2025-02-01", 30) is False
