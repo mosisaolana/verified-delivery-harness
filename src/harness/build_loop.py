@@ -211,6 +211,10 @@ interface, and the world's tool list with input schemas. Write three files:
    (await ctx.call(tool, **args)), reads customer text only through await ctx.read(text, {field: [allowed values] |
    "bool" | "string"}, ref), calls rules.decide, then performs the decided actions with idempotency keys from
    ctx.key(business ids...) - never from the request id - so a repeated request or duplicate event changes nothing.
+   A delivery payload may carry ONLY an id (e.g. {"ticket_id": "G1"}): fetch the ticket, then the member/customer
+   it names, with the world's read tools; never require a field in the payload that a read tool can supply. A
+   customer message is never answered "rejected": if the ticket or member cannot be found or a read fails for
+   good, hand it to a person (note + status, or an escalation tool) and return "handled".
    Above an approval limit: request approval, ctx.save_pending(approval_id, facts, decision), return "deferred";
    when the approval event arrives, p = ctx.pending(approval_id) and call
    rules.decide({**p["facts"], **event_facts, "kind": kind}) so the stored amount and target come back (check
@@ -548,7 +552,8 @@ class BuildLoop:
                         pass
             return out
 
-    async def implement(self, ctx: dict, mold: dict, tools: list[dict], repo: Path, feedback: str = "") -> Usage:
+    async def implement(self, ctx: dict, mold: dict, tools: list[dict], repo: Path, feedback: str = "",
+                        handler_only: bool = False) -> Usage:
         import time
         t0 = time.time()
         frame = ((FRAME_DIR / "ctx.py").read_text().split('"""')[1] + "\nframe_dates.py:\n" +
@@ -570,7 +575,10 @@ class BuildLoop:
                 if (repo / f).exists():
                     user += f"\n\nCURRENT {f}:\n" + (repo / f).read_text()[:12000]
         # Two calls so each answer fits an 8K-token output limit: rules.py first, then handler.py + config.json.
-        text, usage = await self.llm.chat("builder", BUILDER % frame, user + "\n\nTHIS ANSWER: write ONLY rules.py.")
+        if handler_only:  # rules.py passes its checks; only the live path (handler.py) needs work
+            text, usage = "", Usage(model=self.llm.model_for("builder"))
+        else:
+            text, usage = await self.llm.chat("builder", BUILDER % frame, user + "\n\nTHIS ANSWER: write ONLY rules.py.")
         files = parse_files(text)
         rules_src = files.get("rules.py") or ((repo / "rules.py").read_text() if (repo / "rules.py").exists() else "")
         text2, u2 = await self.llm.chat("builder", BUILDER % frame, user + "\n\nrules.py (already written):\n" +
@@ -578,6 +586,8 @@ class BuildLoop:
         usage.add(u2)
         for k, v in parse_files(text2).items():
             files.setdefault(k, v) if k == "rules.py" else files.__setitem__(k, v)
+        if handler_only:
+            files.pop("rules.py", None)
         written = []
         for name in ("rules.py", "handler.py", "config.json"):
             if name in files:
@@ -638,6 +648,56 @@ class BuildLoop:
                            (f"; unmatched: {failed[0][:120]!r}" if failed else "") +
                            ("" if ok else f"; answer started: {text[:200]!r}"))
         return applied if ok else 0
+
+    def smoke_samples(self, mold: dict) -> list[dict]:
+        """Deliveries in the world's minimal shape: a customer message carries only its id(s) (the handler must
+        fetch the rest with read tools); approval events and scheduled jobs carry their usual fields."""
+        out: list[dict] = []
+        kinds = [k for k in (mold.get("delivery_kinds") or []) if isinstance(k, dict) and k.get("kind")]
+        if not any(re.search(r"ticket|message|email|chat|request|case", k["kind"], re.I) for k in kinds):
+            kinds.append({"kind": "ticket.created", "payload_fields": ["ticket_id"]})
+        for k in kinds:
+            kind = k["kind"]
+            fields = [f for f in (k.get("payload_fields") or []) if isinstance(f, str)]
+            if "approval" in kind:
+                out.append({"kind": kind, "payload": {"event_id": "smoke-ev-1", "approval_id": "smoke-ap-1",
+                                                      "decision": "approved"}})
+            elif kind.startswith("schedule"):
+                out.append({"kind": kind, "payload": {}})
+            else:
+                ids = [f for f in fields if f.endswith("_id")] or ["ticket_id"]
+                out.append({"kind": kind, "payload": {ids[0]: "SMOKE-1"}})  # only the first id: the minimal shape
+        return out
+
+    def handler_smoke(self, repo: Path, mold: dict, world_env: dict | None = None) -> list[str]:
+        """Run handler.py on smoke_samples() against a shadow world (real reads, recorded writes). Problems:
+        an exception, or a customer message answered "rejected". Returns [] when fine."""
+        samples = self.smoke_samples(mold)
+        with tempfile.TemporaryDirectory() as tmp:
+            sp = Path(tmp) / "samples.json"
+            sp.write_text(json.dumps(samples), encoding="utf-8")
+            env = {**{k: v for k, v in __import__("os").environ.items()
+                      if not k.startswith(("HARNESS_", "DEEPSEEK", "SIMHOURS_MODEL"))},
+                   "PYTHONPATH": str(ROOT / "src"), "WORLD_MCP_URL": "", "APP_TOKEN": "", **(world_env or {})}
+            try:
+                p = subprocess.run([sys.executable, "-m", "harness.handler_smoke", str(sp)], cwd=str(repo),
+                                   capture_output=True, text=True, timeout=300, env=env)
+            except subprocess.TimeoutExpired:
+                return ["handler smoke timed out (300 s)"]
+        problems = []
+        lines = [l for l in p.stdout.splitlines() if l.startswith("{")]
+        if not lines:
+            return [f"handler smoke produced no result: {(p.stderr or p.stdout)[-600:]}"]
+        for l in lines:
+            r = json.loads(l)
+            customer = not ("approval" in r["kind"] or r["kind"].startswith("schedule"))
+            if r.get("status") == "error":
+                problems.append(f"{r['kind']} {json.dumps(r['payload'])}: handler raised {r.get('error')} "
+                                f"{r.get('trace', '')[-300:]}")
+            elif customer and r.get("status") == "rejected":
+                problems.append(f"{r['kind']} {json.dumps(r['payload'])}: answered rejected ({r.get('summary')}); "
+                                f"reads {r.get('reads')}, writes {r.get('writes')}")
+        return problems
 
     def smoke(self, repo: Path) -> str:
         """The builder's own check: the frame imports and config parses. Returns '' or the error."""

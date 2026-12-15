@@ -33,6 +33,7 @@ no file behind it is removed, not kept.
 | G11 | The frame's approval dedup and `ctx.pending` / `already_processed` helpers have no automated end-to-end test yet; they are exercised only by rehearsals. |
 | G12 | Model thinking mode is off by default for speed (DeepSeek V4 builder attempts went from 4–6 minutes to under a minute). Whether thinking improves first-attempt pass rates was not measured. |
 | G13 | A money check that fails only on its final rule citation does not block a release (DESIGN.md, release rule); the app then gives the right money with an incomplete list of rules applied, recorded as `citation_only` in `gate/<product>.jsonl`. |
+| G14 | The live-path smoke uses made-up ids ("SMOKE-1"), so it proves the handler fetches what it needs and never rejects a customer message, not that it handles a real ticket correctly end to end; reads go to the real world (no writes). |
 | G6 | Model cost per delivery needs `prices.json` filled from the provider's price page; until then RESULTS.md reports "no price". |
 
 ## Note to a client

@@ -187,3 +187,33 @@ def test_fallback_hands_over_with_the_tools_own_argument_names():
     assert fb._args(st, {"ticket_id": "G1"}, "why", "k", "status")["status"] in ("open", "escalated")
     assert fb.handover_plan({"billing_refund": {}, "helpdesk_reply": {}}) == []
     assert fb._args({"properties": {"member_id": {}}, "required": ["member_id"]}, {"ticket": "t1"}, "why", "k") is None
+
+
+async def test_live_path_smoke_rebuilds_a_handler_that_rejects_minimal_deliveries(tmp_path):
+    """Checks pass, but handler.py rejects a delivery that carries only the ticket id: the harness rewrites
+    handler.py alone (rules.py untouched) before release."""
+    hp, wp = free_port(), free_port()
+    env = {**os.environ, "HARNESS_SECRET": SECRET, "HARNESS_WORKDIR": str(tmp_path / "w"),
+           "HARNESS_RECORDS_DIR": str(tmp_path / "rec"), "PORT": str(hp), "PYTHONPATH": str(ROOT / "src"),
+           "HARNESS_FAKE_LLM": str(ROOT / "tests" / "fake_llm_handler")}
+    world = subprocess.Popen([sys.executable, str(ROOT / "scripts" / "fake_world.py")], env={**os.environ, "PORT": str(wp)})
+    h = subprocess.Popen([sys.executable, "-m", "harness"], env=env)
+    try:
+        wait_up(f"http://127.0.0.1:{hp}/healthz"); wait_up(f"http://127.0.0.1:{wp}/mcp")
+        url = f"http://127.0.0.1:{hp}/mcp"
+        await call(url, SECRET, "submit_order", {"order_id": "f1", "run_id": "rf", "kind": "new_product",
+                                                 "client_name": "Fee Desk", "request_text": "waive late fees",
+                                                 "world": {"mcp_url": f"http://127.0.0.1:{wp}/mcp", "factory_token": "f"}})
+        st = await wait_state(url, "f1", "live", timeout=120)
+        assert st["state"] == "live", st
+        repo = tmp_path / "w" / "products" / "fee-desk"
+        assert "Missing ticket_id or member_id" not in (repo / "handler.py").read_text()
+        assert not (repo / "FALLBACK.md").exists()
+        ledger = [json.loads(l) for l in (tmp_path / "rec" / "ledger" / "fee-desk.jsonl").read_text().splitlines()]
+        smokes = [e["outcome"] for e in ledger if e["harness"] == "handler-smoke"]
+        assert smokes[0] == "fail" and smokes[-1] == "pass", smokes
+        r = await call(url, SECRET, "deliver", {"product_id": "fee-desk", "request_id": "d1", "kind": "ticket.created",
+                                               "payload": {"ticket_id": "t1"}})
+        assert r["status"] == "handled", r
+    finally:
+        h.terminate(); world.terminate()

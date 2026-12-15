@@ -67,6 +67,34 @@ def choose_template(client: str, request_text: str, brief: Any) -> tuple[str, st
     return "rule_app", None  # built by the build loop (needs a model; else generic_app)
 
 
+def _words(text: str) -> set[str]:
+    return set(re.findall(r"[a-z0-9]+", (text or "").lower())) - {"the", "a", "an", "and", "or", "to", "of", "is",
+                                                                   "are", "you", "your", "do", "what", "how", "we"}
+
+
+def _asked_before(q: dict, qa: list[dict]) -> bool:
+    """The same question (to the same person, or to anyone, nearly word for word) was asked already."""
+    w = _words(q.get("question", ""))
+    for e in qa:
+        if e.get("kind") not in (None, "qa"):
+            continue
+        o = _words(e.get("question", ""))
+        if not w or not o:
+            continue
+        overlap = len(w & o) / len(w | o)
+        if overlap >= (0.6 if e.get("person_id") == q.get("person_id") else 0.85):
+            return True
+    return False
+
+
+def handler_feedback(problems: list[str]) -> str:
+    return ("THE LIVE PATH FAILED. handler.py was run on deliveries in the world's minimal shape (a customer "
+            "message carries only its id) against a shadow world (read tools answer for real or 'not found'; "
+            "changes are recorded, not sent). Problems:\n- " + "\n- ".join(problems[:8]) +
+            "\nFetch everything else with read tools; never answer a customer message 'rejected': a ticket or "
+            "member that cannot be found goes to a person (note + status or an escalation tool), status 'handled'.")
+
+
 class GateRefused(RuntimeError):
     """The gate refused a version; nothing was switched."""
 
@@ -243,6 +271,7 @@ class OrderPipeline:
                                             f"Run {run_id}\n\n{o['request_text']}")
             ctx = {"pid": pid, "oid": oid, "run_id": run_id}
             loop = BuildLoop(llm, self.records, self.workdir)
+            loop.world_env = {"WORLD_MCP_URL": world_info.get("mcp_url", ""), "APP_TOKEN": world_info.get("app_token", "")}
             if (repo / "FALLBACK.md").exists():
                 # v1 is the safe fallback: the change builds on the refused generated code, not on the fallback.
                 for f in ("rules.py", "handler.py", "config.json"):
@@ -294,6 +323,8 @@ class OrderPipeline:
         oid, pid, run_id = o["order_id"], o["product_id"], o["run_id"]
         ctx = {"pid": pid, "oid": oid, "run_id": run_id}
         loop = BuildLoop(llm, self.records, self.workdir)
+        wi = json.loads(o.get("world_json") or "{}")
+        loop.world_env = {"WORLD_MCP_URL": wi.get("mcp_url", ""), "APP_TOKEN": wi.get("app_token", "")}
 
         self._set(oid, "discovering", "follow-up", "asking follow-up questions")
         for _round in range(2):
@@ -304,6 +335,13 @@ class OrderPipeline:
             if not qs:
                 break
             roles = {p["person_id"]: p["role"] for p in discovery.people_of(brief)}
+            fresh = [q for q in qs if not _asked_before(q, qa)]
+            if len(fresh) < len(qs):
+                self.records.conversation(product_id=pid, order_id=oid, entry={
+                    "kind": "note", "text": f"{len(qs) - len(fresh)} follow-up questions skipped: already asked"})
+            qs = fresh
+            if not qs:
+                break
             for q in qs:
                 try:
                     ans = discovery.answer_text(await world.call("world_ask", {"person_id": q["person_id"],
@@ -398,6 +436,8 @@ class OrderPipeline:
 
         deadline = time.time() + float(os.environ.get("HARNESS_BUILD_DEADLINE_S", "900"))
         last_mode, last_best, stale_repairs, repair_history = "", -1, 0, []
+        handler_problems: list[str] = []
+        world_env = getattr(loop, "world_env", None)
         if repair_first:  # replays: judge the current commit first, so attempt 1 repairs it instead of rewriting
             probe = self.deployer.export_commit(repo, commit, pid, f"{version}-try0")
             res = await asyncio.to_thread(run_gate, self.records, pid, f"{version}-try0", probe, suite, 1)
@@ -408,7 +448,9 @@ class OrderPipeline:
                          "total": max((r["passed"] + r["failed"] for r in runs0), default=0),
                          "failing": sorted({f.split("::")[-1] for r in runs0 for f in r.get("failures", [])}),
                          "calls": {k: v for r in runs0 for k, v in r.get("calls", {}).items()}})
-            feedback = make_feedback(best["failing"])
+            handler_problems = await asyncio.to_thread(loop.handler_smoke, repo, mold, world_env)
+            best.update({"handler_ok": not handler_problems, "handler_problems": handler_problems})
+            feedback = make_feedback(best["failing"]) if best["failing"] else "RULES PASS"
 
         for n in range(1, attempts + 1):
             if n > 1 and time.time() > deadline and best["commit"]:
@@ -421,6 +463,9 @@ class OrderPipeline:
                 git(repo, "checkout", best["commit"], "--", ".")
             t_b = time.time()
             repaired = 0
+            if best["commit"]:
+                handler_problems = best.get("handler_problems") or []
+            rules_green = best["commit"] is not None and best["failing"] == []
             n_fail = len(best["failing"] or [])
             many = n_fail > max(8, 0.25 * best.get("total", 0)) and not (prefer_repair and n == 1)
             if last_mode == "repair":
@@ -445,14 +490,21 @@ class OrderPipeline:
                               "retrying the repair once")
                     repaired = await loop.repair(ctx, mold, repo, feedback, "\n".join(repair_history[-3:]))
                 self._set(oid, "building", "implement", f"builder attempt {n}: repair changed {repaired} definitions")
-            if not repaired:
+            if not repaired and not rules_green:
+                if handler_problems:
+                    feedback += "\n\n" + handler_feedback(handler_problems)
                 why = ("too many failures for a targeted repair" if many and best["commit"] else
                        "two repairs in a row did not improve" if stuck else
                        "the repair could not be applied" if best["commit"] and not many else "")
                 self._set(oid, "building", "implement", f"builder attempt {n}: calling builder (full build"
                           + (f": {why})" if why else ")"))
                 await loop.implement(ctx, mold, tools, repo, feedback)
-            last_mode = "repair" if repaired else "build"
+            last_mode = "repair" if repaired else ("handler" if rules_green else "build")
+            if handler_problems and (repaired or rules_green):
+                # The rules were repaired (or already pass) but the live path failed its smoke deliveries.
+                self._set(oid, "building", "implement", f"builder attempt {n}: rewriting handler.py "
+                          f"({len(handler_problems)} smoke problems)")
+                await loop.implement(ctx, mold, tools, repo, handler_feedback(handler_problems), handler_only=True)
             self._set(oid, "building", "implement", f"builder attempt {n}: code written in {time.time() - t_b:.0f}s; "
                                                     "running checks")
             git(repo, "add", "-A")
@@ -466,6 +518,14 @@ class OrderPipeline:
                 self.records.stage(product_id=pid, order_id=oid, run_id=run_id, stage="evaluate", harness="smoke",
                                    model=None, started=time.time(), outcome="fail", commit=commit, notes=err[-500:])
                 continue
+            t_h = time.time()
+            handler_problems = await asyncio.to_thread(loop.handler_smoke, repo, mold, world_env)
+            self.records.stage(product_id=pid, order_id=oid, run_id=run_id, stage="evaluate", harness="handler-smoke",
+                               model=None, started=t_h, outcome="fail" if handler_problems else "pass", commit=commit,
+                               notes=json.dumps(handler_problems)[:800])
+            if handler_problems:
+                self._set(oid, "building", "evaluate", f"builder attempt {n}: live path failed smoke deliveries: "
+                          + handler_problems[0][:200])
             while True:
                 probe = self.deployer.export_commit(repo, commit, pid, f"{version}-try{n}")
                 t0 = time.time()
@@ -479,10 +539,14 @@ class OrderPipeline:
                     f"{r['passed']}/{r['passed'] + r['failed']} checks passed" for r in runs_) +
                     f" ({time.time() - t0:.0f}s)" + ("" if res["passed"] else
                     "; failing: " + ", ".join(sorted({f.split('::')[-1] for r in runs_ for f in r["failures"]}))[:300]))
-                if res["passed"]:
-                    return commit
                 passed_n = min((r["passed"] for r in res.get("runs", [])), default=0)
-                if passed_n > best["passed"]:
+                if res["passed"] and not handler_problems:
+                    return commit
+                if res["passed"]:  # every check passes; only the live path needs work
+                    passed_n = max(passed_n, max((r["passed"] for r in res.get("runs", [])), default=0))
+                if (not handler_problems, passed_n) > (best.get("handler_ok", False), best["passed"]):
+                    best["handler_ok"] = not handler_problems
+                    best["handler_problems"] = list(handler_problems)
                     best.update({"passed": passed_n, "commit": commit, "attempt": n,
                                  "total": max((r["passed"] + r["failed"] for r in res.get("runs", [])), default=0),
                                  "failing": sorted({f.split("::")[-1] for r in res.get("runs", [])
@@ -524,7 +588,7 @@ class OrderPipeline:
                         continue  # re-run the gate on the same commit with the corrected checks
                 break
             failing = best["failing"] if best["failing"] is not None else failing  # feedback for the version we patch
-            feedback = make_feedback(failing)
+            feedback = make_feedback(failing) if failing else "RULES PASS"
         if best["commit"] and best["commit"] != commit:
             git(repo, "checkout", best["commit"], "--", ".")
             git(repo, "commit", "--allow-empty", "-m", f"{version}: release candidate = builder attempt {best['attempt']} "
@@ -548,6 +612,14 @@ class OrderPipeline:
             money = [r.get("id") for r in mold.get("rules", []) if isinstance(r, dict) and r.get("money")]
             gate = await asyncio.to_thread(run_gate, self.records, pid, version, app_dir, suite, 2, None, money,
                                            float(os.environ.get("HARNESS_MIN_PASS_RATE", "0.9")))
+            if gate["passed"] and (app_dir / "handler.py").exists():
+                # The live path too: handler.py on minimal-shape deliveries against a shadow world.
+                probs = await asyncio.to_thread(
+                    BuildLoop(None, self.records, self.workdir).handler_smoke, app_dir, mold,
+                    {"WORLD_MCP_URL": world_info.get("mcp_url", ""), "APP_TOKEN": world_info.get("app_token", "")})
+                gate["handler_smoke"] = probs or "pass"
+                if probs:
+                    gate.update({"passed": False, "policy": "refused: the live path failed its smoke deliveries"})
         elif suite:
             gate = await asyncio.to_thread(run_gate, self.records, pid, version, app_dir, suite)
         elif fallback:

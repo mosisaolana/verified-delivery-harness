@@ -1,0 +1,16 @@
+=== FILE: handler.py ===
+import rules
+
+
+def entity_of(kind, payload):
+    return str(payload.get("ticket_id") or kind)
+
+
+async def handle(kind, payload, ctx):
+    if not payload.get("ticket_id") or not payload.get("member_id"):
+        return {"status": "rejected", "summary": "Missing ticket_id or member_id"}
+    return {"status": "handled", "summary": "ok"}
+=== END ===
+=== FILE: config.json ===
+{"min_age_days": 365, "approval_limit": 50}
+=== END ===

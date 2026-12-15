@@ -100,6 +100,15 @@ fix is in the harness, not in one product:
   config keys; the bug report says that a failing `test_R<id>_...` whose outcome already looks right is missing
   R<id> in "rules". Rules that restate another carry `"refines"` in the mold, and the checks count either id as
   cited (`conftest.py`). The analyst amends an existing rule rather than adding a restating one.
+- **The live path is tested too.** A clean gym run passed every check and then rejected all six real tickets
+  ("Missing ticket_id or member_id"): the checks call `decide()` with flat facts, while a real delivery carries
+  only the ticket id. Every build attempt now runs `handler.py` on deliveries in that minimal shape against a
+  shadow world (`harness/handler_smoke.py`: read tools answer from the real world or "not found", every other
+  call is recorded, never sent). An exception, or a customer message answered "rejected", fails the attempt; the
+  next attempt rewrites handler.py alone (rules.py untouched), and the release gate refuses a version whose live
+  path fails (then the safe fallback goes live). Builder rule: fetch what the payload lacks with read tools; a
+  ticket or member that cannot be found goes to a person. `tests/test_build_loop.py::test_live_path_smoke_*`.
+- **Follow-up questions are not repeated** (same person and mostly the same words, or nearly identical to anyone).
 - **Zero, not null.** A money action (`apply_*`) that charges nothing is read by the checks as amount 0.0; the
   builder and examiner are told the same convention.
 - **Output conventions.** Every decision cites its deciding rule, also on no-action outcomes, and a money
