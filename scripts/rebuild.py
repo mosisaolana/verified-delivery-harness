@@ -81,7 +81,11 @@ async def main() -> None:
     tools = json.loads(tools_file.read_text()) if tools_file.exists() else []
     llm = LLM(None)
     ctx = {"pid": pid, "oid": f"replay-{int(time.time())}", "run_id": "replay"}
-    pipe._set = lambda oid, state, stage, note="": print(f"  [{time.strftime('%H:%M:%S')}] {stage}: {note}")
+    pipe._set = lambda oid, state, stage, note="": print(f"  [{time.strftime('%H:%M:%S')}] {stage}: {note}",
+                                                             flush=True)
+    print(f"Rebuilding {pid}: {a.attempts} builder attempts at most, model "
+          f"{llm.model_for('builder')}. Each attempt prints a line when it starts "
+          "and when its checks finish.", flush=True)
     t0 = time.time()
     commit = await pipe._implement_until_green(ctx, BuildLoop(llm, records, work), mold, tools, repo, suite,
                                                "replay", "replay", attempts=a.attempts)

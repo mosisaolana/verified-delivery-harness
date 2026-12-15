@@ -360,8 +360,11 @@ class OrderPipeline:
             if best["commit"] and n > 1:
                 # Patch the best attempt so far, never a worse one (stops regressions between attempts).
                 git(repo, "checkout", best["commit"], "--", ".")
-            self._set(oid, "building", "implement", f"builder attempt {n}")
+            self._set(oid, "building", "implement", f"builder attempt {n}: calling builder")
+            t_b = time.time()
             await loop.implement(ctx, mold, tools, repo, feedback)
+            self._set(oid, "building", "implement", f"builder attempt {n}: code written in {time.time() - t_b:.0f}s; "
+                                                    "running checks")
             git(repo, "add", "-A")
             git(repo, "commit", "--allow-empty", "-m",
                 f"{version}: builder attempt {n} ({issue})\n\nIssue: {issue}\nRun: {run_id}\nOrder: {oid}")
@@ -369,6 +372,7 @@ class OrderPipeline:
             err = await asyncio.to_thread(loop.smoke, repo)
             if err:
                 feedback = "The app does not import or config.json does not parse:\n" + err
+                self._set(oid, "building", "implement", f"builder attempt {n}: app does not start ({err[-120:]})")
                 self.records.stage(product_id=pid, order_id=oid, run_id=run_id, stage="evaluate", harness="smoke",
                                    model=None, started=time.time(), outcome="fail", commit=commit, notes=err[-500:])
                 continue
@@ -380,6 +384,11 @@ class OrderPipeline:
                                    model=None, started=t0, outcome="pass" if res["passed"] else "fail", commit=commit,
                                    notes=json.dumps([{k: r[k] for k in ("passed", "failed", "failures")}
                                                      for r in res.get("runs", [])])[:800])
+                runs_ = res.get("runs") if isinstance(res.get("runs"), list) else []
+                self._set(oid, "building", "evaluate", f"builder attempt {n}: " + ", ".join(
+                    f"{r['passed']}/{r['passed'] + r['failed']} checks passed" for r in runs_) +
+                    f" ({time.time() - t0:.0f}s)" + ("" if res["passed"] else
+                    "; failing: " + ", ".join(sorted({f.split('::')[-1] for r in runs_ for f in r["failures"]}))[:300]))
                 if res["passed"]:
                     return commit
                 passed_n = min((r["passed"] for r in res.get("runs", [])), default=0)
