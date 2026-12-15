@@ -21,8 +21,31 @@ from .records import Records, utc_now
 ROOT = Path(__file__).resolve().parents[2]
 
 
+def _calls_of_failures(log: Path, failures: list[str], per_test: int = 2) -> dict[str, list]:
+    """Inputs and outputs of decide() in failing checks (recorded by the suite's conftest)."""
+    import json
+    names = {f.split("::")[-1] for f in failures}
+    out: dict[str, list] = {}
+    if log.exists():
+        for line in log.read_text(encoding="utf-8").splitlines():
+            try:
+                c = json.loads(line)
+            except ValueError:
+                continue
+            if c.get("test") in names and len(out.setdefault(c["test"], [])) < per_test:
+                out[c["test"]].append({"facts": c.get("facts"), "returned": c.get("returned")})
+    return out
+
+
 def run_gate(records: Records, product_id: str, version: str, version_dir: Path, suite: str | Path,
-             runs: int = 2, extra_env: dict[str, str] | None = None) -> dict:
+             runs: int = 2, extra_env: dict[str, str] | None = None, money_rules: list[str] | None = None,
+             min_pass_rate: float | None = None) -> dict:
+    """Release policy.
+    Default (min_pass_rate None): every check passes in every run.
+    Generated apps (min_pass_rate set): every check of a money rule (amount, approval, money moves) passes in
+    every run, and at least min_pass_rate of all checks pass; the other failures are released as recorded
+    known failures, so a shift is never left with no app because of one non-money check.
+    """
     """suite: a name under checks/ in this repo, or a directory (the examiner's holdout for a product)."""
     checks = Path(suite) if isinstance(suite, Path) or "/" in str(suite) or "\\" in str(suite) else ROOT / "checks" / suite
     suite = str(suite)
@@ -32,10 +55,14 @@ def run_gate(records: Records, product_id: str, version: str, version_dir: Path,
         return result
     outs = []
     t0 = time.time()
+    import tempfile
     for i in range(runs):
+        fd, name = tempfile.mkstemp(suffix=".jsonl")
+        os.close(fd)  # Windows: an open handle would block the delete below
+        call_log = Path(name)
         p = subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:warnings", "-p", "no:cacheprovider",
                             "--tb=line", "-rf", str(checks)],
-                           env={**os.environ, **(extra_env or {}), "PRODUCT_DIR": str(version_dir),
+                           env={**os.environ, **(extra_env or {}), "PRODUCT_DIR": str(version_dir), "DECIDE_LOG": str(call_log),
                                 "PYTHONPATH": str(ROOT / "src")},
                            cwd=str(ROOT), capture_output=True, text=True, timeout=600)
         tail = (p.stdout or "")[-6000:]
@@ -45,8 +72,19 @@ def run_gate(records: Records, product_id: str, version: str, version_dir: Path,
                      "failed": int(m_fail.group(1)) if m_fail else 0,
                      "failures": re.findall(r"FAILED (\S+)", tail),
                      # assertion lines (for the examiner's dispute review only; never sent to the builder)
-                     "assertions": [l.strip() for l in tail.splitlines() if "AssertionError" in l or " assert " in l][:40]})
+                     "assertions": [l.strip() for l in tail.splitlines() if "AssertionError" in l or " assert " in l][:40],
+                     "calls": _calls_of_failures(call_log, re.findall(r"FAILED (\S+)", tail))})
+        call_log.unlink(missing_ok=True)
     ok = all(o["exit"] == 0 for o in outs)
     result = {"passed": ok, "suite": suite, "runs": outs, "seconds": round(time.time() - t0, 2)}
+    if not ok and min_pass_rate is not None and outs:
+        failing = sorted({f.split("::")[-1] for o in outs for f in o["failures"]})
+        money_fail = [f for f in failing if any(f.startswith(f"test_{r}_") for r in (money_rules or []))]
+        worst = min(o["passed"] / max(1, o["passed"] + o["failed"]) for o in outs)
+        if not money_fail and worst >= min_pass_rate and all(o["passed"] > 0 for o in outs):
+            result.update({"passed": True, "policy": f"money checks all pass; pass rate {worst:.2f} >= {min_pass_rate}",
+                           "known_failures": failing})
+        else:
+            result.update({"policy": "refused", "money_failures": money_fail, "pass_rate": round(worst, 3)})
     records._append(f"gate/{product_id}.jsonl", {"ts": utc_now(), "product_id": product_id, "version": version, **result})
     return result

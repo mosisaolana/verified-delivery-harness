@@ -34,7 +34,7 @@ class Ctx:
         self.world, self.state, self.config, self.now, self.request_id = world, state, config, now, request_id
         self.base = os.environ.get("LLM_BASE_URL", "").rstrip("/")
         self.api_key = os.environ.get("LLM_API_KEY", "")
-        self.model = os.environ.get("LLM_MODEL", "deepseek-chat")
+        self.model = os.environ.get("LLM_MODEL", "deepseek-flash")
         self.log: list[str] = []
 
     async def call(self, tool: str, **args: Any) -> Any:
@@ -65,6 +65,7 @@ class Ctx:
                 async with httpx.AsyncClient(timeout=40) as c:
                     r = await c.post(f"{self.base}/chat/completions", headers={"Authorization": f"Bearer {self.api_key}"},
                                      json={"model": self.model, "temperature": 0, "response_format": {"type": "json_object"},
+                                   **({"thinking": {"type": "disabled"}} if "deepseek.com" in self.base else {}),
                                            "messages": [{"role": "system", "content": system},
                                                         {"role": "user", "content": "<<<MESSAGE\n" + text[:4000] + "\nMESSAGE>>>"}]})
                     r.raise_for_status()

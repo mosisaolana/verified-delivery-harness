@@ -46,16 +46,19 @@ PART 2 keys (you are given part 1): facts_schema, decision_schema, examples, flo
 "delivery_kinds": [{"kind": "...", "meaning": "...", "payload_fields": ["..."]}] - include customer messages, approval
   or other events, and scheduled jobs (schedule.<name>) the people mentioned.
 "rules": [{"id": "R1", "text": "precise rule with numbers", "source": {"person_id": "...", "question_n": n} or null,
-  "default": true|false, "reason": "why this rule / why this default"}] - every rule that decides an outcome,
-  each testable.
+  "default": true|false, "money": true|false, "reason": "why this rule / why this default"}] - every rule that
+  decides an outcome, each testable. "money": true when the rule decides an amount, an approval, or whether money
+  moves (these checks must always pass before release).
 "parameters": {"name": {"value": ..., "rule": "R?", "default": true|false, "source": {...} or null}} - every number
   a policy change could touch.
-"facts_schema": {"field": "type and meaning"} - the inputs rules.decide(facts, config) needs, already extracted from
+"facts_schema": {"field": "type and meaning"} - the inputs rules.decide(facts, config) needs. It MUST include
+  "kind" (the delivery kind, e.g. "ticket.created", "approval.decided", "schedule.<name>") so decide() can branch on
+  the kind of work first; list the fields each kind uses, already extracted from
   the world (dates as YYYY-MM-DD strings, money as numbers, the delivery's virtual_now as "now"). Customer intent
   read from text appears here as labelled fields with fixed allowed values.
 "decision_schema": {"action": "one of [...]", "amount": "number or null", "rules": "list of rule ids applied",
   "needs_approval": "bool", "status": "...", "reason": "string", ...any other output fields}.
-"examples": [{"facts": {...}, "decision": {...}, "source": "who said it or 'derived from R?'"}] - one per rule,
+"examples": [{"facts": {"kind": "...", ...}, "decision": {...}, "source": "who said it or 'derived from R?'"}] - one per rule,
   at most 12 in total.
 "flow": {"<kind>": ["step 1 ...", "..."]} - which world tools to call, in order, for each delivery kind, including
   idempotency keys built from business ids, approvals, retries, and what to do on duplicate events.
@@ -94,6 +97,7 @@ below, write pytest checks for the function rules.decide(facts: dict, config: di
 mold's facts_schema and decision_schema. Rules:
 - Load the module with: `from conftest import decide, CONFIG` (CONFIG is the app's config.json as a dict).
 - One or more tests per rule; every test name starts with the rule id: def test_R3_<what>():
+- Every facts dict you pass includes "kind" (the delivery kind the rule is about) and uses only facts_schema fields.
 - Use the mold's examples and add boundary cases (exactly-at-limit, one day over, zero, already-used amounts).
 - Check only fields named in decision_schema. Compare money with round(x, 2).
 - Money must never exceed what the rules allow: add at least one test per money rule that checks an upper bound.
@@ -102,7 +106,10 @@ Reply with only the Python file content."""
 
 BUILDER = """You are the builder. Write the app's code inside a fixed frame. You get the MOLD (what to build), the frame's
 interface, and the world's tool list with input schemas. Write three files:
-1. rules.py - pure function decide(facts: dict, config: dict) -> dict implementing every rule in the mold exactly,
+1. rules.py - pure function decide(facts: dict, config: dict) -> dict implementing every rule in the mold exactly.
+   Branch on facts["kind"] FIRST (one helper per delivery kind: customer messages, approval events, each
+   schedule.<name> job), then apply that kind's rules; never route a scheduled job or an approval event through
+   customer-request logic. Missing optional fields must not crash it (use facts.get).
    following facts_schema and decision_schema. No I/O, no model calls, no randomness, no current time (use facts["now"]).
    Use Decimal for money and round half-up to cents; return money as float rounded to 2 places.
 2. handler.py - async def handle(kind: str, payload: dict, ctx) -> {"status": "handled"|"deferred"|"rejected",
@@ -293,7 +300,19 @@ _spec = importlib.util.spec_from_file_location("product_rules", PRODUCT_DIR / "r
 _mod = importlib.util.module_from_spec(_spec)
 sys.modules["product_rules"] = _mod
 _spec.loader.exec_module(_mod)
-decide = _mod.decide
+_real_decide = _mod.decide
+_LOG = os.environ.get("DECIDE_LOG")
+
+
+def decide(facts, config):
+    """Calls the product's decide() and, for the gate, records the input and the output per test (never the
+    expected value) so the builder can be told what its code returned for which input."""
+    out = _real_decide(facts, config)
+    if _LOG:
+        test = os.environ.get("PYTEST_CURRENT_TEST", "?").split("::")[-1].split(" ")[0]
+        with open(_LOG, "a", encoding="utf-8") as f:
+            f.write(json.dumps({"test": test, "facts": facts, "returned": out}, default=str) + "\\n")
+    return out
 '''
 
 

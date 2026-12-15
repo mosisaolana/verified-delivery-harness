@@ -29,17 +29,17 @@ def resolve(gateway: dict[str, Any] | None) -> dict[str, str]:
     if base and key:
         models = g.get("models") or []
         model = os.environ.get("HARNESS_APP_MODEL") or (models[0] if models and isinstance(models[0], str)
-                                                        else "deepseek-chat")
+                                                        else "deepseek-flash")
         return {"LLM_BASE_URL": str(base).rstrip("/"), "LLM_API_KEY": str(key), "LLM_MODEL": model,
                 "LLM_SOURCE": "order_gateway", "LLM_BUDGET_USD": str(_pick(g, "budget_usd", "budget") or "")}
     if os.environ.get("SIMHOURS_MODEL_OPENAI_BASE_URL") and os.environ.get("SIMHOURS_MODEL_API_KEY"):
         return {"LLM_BASE_URL": os.environ["SIMHOURS_MODEL_OPENAI_BASE_URL"].rstrip("/"),
                 "LLM_API_KEY": os.environ["SIMHOURS_MODEL_API_KEY"],
-                "LLM_MODEL": os.environ.get("HARNESS_APP_MODEL", "deepseek-chat"),
+                "LLM_MODEL": os.environ.get("HARNESS_APP_MODEL", "deepseek-flash"),
                 "LLM_SOURCE": "sandbox", "LLM_BUDGET_USD": os.environ.get("SIMHOURS_BUDGET_USD", "")}
     if os.environ.get("DEEPSEEK_API_KEY"):
         return {"LLM_BASE_URL": os.environ.get("DEEPSEEK_BASE_URL", "https://api.deepseek.com"),
                 "LLM_API_KEY": os.environ["DEEPSEEK_API_KEY"],
-                "LLM_MODEL": os.environ.get("HARNESS_APP_MODEL", "deepseek-chat"),
+                "LLM_MODEL": os.environ.get("HARNESS_APP_MODEL", "deepseek-flash"),
                 "LLM_SOURCE": "deepseek", "LLM_BUDGET_USD": ""}
     return {"LLM_BASE_URL": "", "LLM_API_KEY": "", "LLM_MODEL": "", "LLM_SOURCE": "none", "LLM_BUDGET_USD": ""}

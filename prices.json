@@ -1,1 +1,5 @@
-{}
+{
+  "_source": "https://api-docs.deepseek.com/quick_start/pricing (read 2026-12-15). Peak prices used (01:00-04:00 and 06:00-10:00 UTC Mon-Fri); off-peak is half, so figures are upper bounds. Cache-hit discounts ignored (upper bound).",
+  "deepseek-flash": {"input_per_mtok": 0.3, "output_per_mtok": 1.2},
+  "deepseek-v4-pro": {"input_per_mtok": 1.32, "output_per_mtok": 3.96}
+}

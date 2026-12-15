@@ -72,7 +72,7 @@ blue-green switch (none may fail, later ones must be served by v2).
 | discover | harness (scripted questions by role) | none |
 | implement (refund desk) | template + mold | none |
 | evaluate | examiner checks (pytest) | none |
-| app: ticket reading | refund desk intent.py | order gateway model, else DeepSeek `deepseek-chat`, else keywords |
+| app: ticket reading | refund desk intent.py | order gateway model, else DeepSeek `deepseek-flash` (thinking off), else keywords |
 
 ## Credits
 

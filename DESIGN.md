@@ -35,8 +35,14 @@ follow-up questions and writes the mold, including the `facts → decision` inte
 *examine* (examiner role) writes pytest checks for `rules.decide()` from the mold alone;
 *implement* (builder role) writes `rules.py`, `handler.py` and `config.json` inside a fixed
 frame (`templates/rule_app`: health, deliver, duplicate events, locks, retries, closed-schema
-reading of customer text). After a failed gate the builder is told only the failing test
-names. Each role can be routed to its own model (`HARNESS_MODEL_<ROLE>`); routing changes
+reading of customer text). `decide()` branches on the delivery kind first. After a failed gate
+the builder gets a bug report, not the answer key: failing check names, the rule texts they cover,
+any client clarifications, and for each failing check the input its `decide()` received and what it
+returned (recorded by the suite's wrapper), never the expected value. Each attempt patches the best
+attempt so far, so a worse attempt cannot replace a better one. A check that fails in two attempts
+goes back to the examiner, who keeps, fixes or drops it or asks the client (`gate/disputes-*.jsonl`).
+Release policy for generated apps: every check of a money rule passes in both gate runs and at least
+90% of all checks pass; remaining failures are released as recorded known failures. Each role can be routed to its own model (`HARNESS_MODEL_<ROLE>`); routing changes
 go to `routing.jsonl` with reason and measured effect.
 
 ## Checks and the gate [built]

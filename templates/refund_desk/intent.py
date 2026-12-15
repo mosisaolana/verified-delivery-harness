@@ -115,7 +115,7 @@ class IntentReader:
     def __init__(self, state=None):
         self.base = os.environ.get("LLM_BASE_URL", "").rstrip("/")
         self.key = os.environ.get("LLM_API_KEY", "")
-        self.model = os.environ.get("LLM_MODEL", "deepseek-chat")
+        self.model = os.environ.get("LLM_MODEL", "deepseek-flash")
         self.state = state
 
     @property
@@ -151,6 +151,7 @@ class IntentReader:
                              headers={"Authorization": f"Bearer {self.key}"},
                              json={"model": self.model, "temperature": 0,
                                    "response_format": {"type": "json_object"},
+                                   **({"thinking": {"type": "disabled"}} if "deepseek.com" in self.base else {}),
                                    "messages": [{"role": "system", "content": SYSTEM},
                                                 {"role": "user", "content": user}]})
             r.raise_for_status()

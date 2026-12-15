@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import logging
 import re
 import shutil
@@ -346,7 +347,11 @@ class OrderPipeline:
         fail_count: dict[str, int] = {}
         reviewed: set[str] = set()
         commit = git(repo, "rev-parse", "HEAD")
+        best: dict[str, Any] = {"passed": -1, "commit": None, "failing": None, "attempt": 0}
         for n in range(1, attempts + 1):
+            if best["commit"] and n > 1:
+                # Patch the best attempt so far, never a worse one (stops regressions between attempts).
+                git(repo, "checkout", best["commit"], "--", ".")
             self._set(oid, "building", "implement", f"builder attempt {n}")
             await loop.implement(ctx, mold, tools, repo, feedback)
             git(repo, "add", "-A")
@@ -369,6 +374,12 @@ class OrderPipeline:
                                                      for r in res.get("runs", [])])[:800])
                 if res["passed"]:
                     return commit
+                passed_n = min((r["passed"] for r in res.get("runs", [])), default=0)
+                if passed_n > best["passed"]:
+                    best.update({"passed": passed_n, "commit": commit, "attempt": n,
+                                 "failing": sorted({f.split("::")[-1] for r in res.get("runs", [])
+                                                    for f in r.get("failures", [])}),
+                                 "calls": {k: v for r in res.get("runs", []) for k, v in r.get("calls", {}).items()}})
                 failing = sorted({f.split("::")[-1] for r in res.get("runs", []) for f in r.get("failures", [])})
                 for f in failing:
                     fail_count[f] = fail_count.get(f, 0) + 1
@@ -395,13 +406,23 @@ class OrderPipeline:
                     if any(v.get("verdict") in ("fix", "drop") for v in verdicts):
                         continue  # re-run the gate on the same commit with the corrected checks
                 break
+            failing = best["failing"] if best["failing"] is not None else failing  # feedback for the version we patch
             ids = sorted({m for f in failing for m in re.findall(r"test_(R\d+)", f)})
             clar = [c for c in mold.get("clarifications", [])]
             feedback = ("These checks failed (names only): " + ", ".join(failing[:30]) +
                         "\nRules they cover:\n" + "\n".join(f"{i}: {rules_by_id.get(i, '?')}" for i in ids) +
                         ("\nClient clarifications:\n" + json.dumps(clar) if clar else "") +
+                        # What the code returned for which input (a bug report; the expected values stay hidden).
+                        ("\nInputs in failing checks and what your decide() returned (these returns are wrong for "
+                         "the rule named in the check):\n" + json.dumps(best.get("calls") or {}, default=str)[:6000]
+                         if best.get("calls") else "") +
                         "\nRe-read those rules in the mold, including boundaries (inclusive/exclusive), rounding and "
-                        "which parameter applies.")
+                        "which parameter applies. Change only what those rules need: every other check passes now.")
+        if best["commit"] and best["commit"] != commit:
+            git(repo, "checkout", best["commit"], "--", ".")
+            git(repo, "commit", "--allow-empty", "-m", f"{version}: release candidate = builder attempt {best['attempt']} "
+                f"({issue})\n\nIssue: {issue}\nRun: {run_id}\nOrder: {oid}")
+            commit = git(repo, "rev-parse", "HEAD")
         return commit
 
     def _first_order(self, pid: str) -> dict[str, Any] | None:
@@ -415,8 +436,15 @@ class OrderPipeline:
 
         self._set(oid, "testing", "gate", f"examiner checks on {version}")
         t0 = time.time()
-        gate = await asyncio.to_thread(run_gate, self.records, pid, version, app_dir, suite) if suite else \
-            {"passed": True, "note": "no suite"}
+        if isinstance(suite, Path):  # generated app: money checks must pass, others recorded if they fail
+            mold = json.loads((app_dir / "mold.json").read_text()) if (app_dir / "mold.json").exists() else {}
+            money = [r.get("id") for r in mold.get("rules", []) if isinstance(r, dict) and r.get("money")]
+            gate = await asyncio.to_thread(run_gate, self.records, pid, version, app_dir, suite, 2, None, money,
+                                           float(os.environ.get("HARNESS_MIN_PASS_RATE", "0.9")))
+        elif suite:
+            gate = await asyncio.to_thread(run_gate, self.records, pid, version, app_dir, suite)
+        else:
+            gate = {"passed": True, "note": "no suite"}
         self.records.stage(product_id=pid, order_id=oid, run_id=run_id, stage="evaluate", harness="examiner",
                            model=None, started=t0, outcome="pass" if gate["passed"] else "fail", commit=commit,
                            notes=json.dumps(gate)[:1000])

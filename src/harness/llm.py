@@ -53,12 +53,18 @@ class LLM:
         return bool(self.cfg["LLM_BASE_URL"] and self.cfg["LLM_API_KEY"]) or bool(os.environ.get("HARNESS_FAKE_LLM"))
 
     def model_for(self, role: str) -> str:
-        return os.environ.get(f"HARNESS_MODEL_{role.upper()}") or self.cfg["LLM_MODEL"] or "deepseek-chat"
+        return os.environ.get(f"HARNESS_MODEL_{role.upper()}") or self.cfg["LLM_MODEL"] or "deepseek-flash"
+
+    def _thinking(self, role: str) -> bool:
+        """DeepSeek V4 models think by default (slower, and temperature is ignored). We keep thinking for the
+        builder (code quality) and switch it off elsewhere (repeatable, cheaper). HARNESS_THINKING_<ROLE>=1/0."""
+        v = os.environ.get(f"HARNESS_THINKING_{role.upper()}")
+        return v == "1" if v is not None else role == "builder"
 
     async def chat(self, role: str, system: str, user: str, json_mode: bool = False,
                    max_tokens: int | None = None) -> tuple[str, Usage]:
-        # deepseek-chat stops at 8K output tokens; asking for more is an API error.
-        max_tokens = min(max_tokens or 8000, int(os.environ.get("HARNESS_MAX_OUTPUT_TOKENS", "8000")))
+        # Our own cap per answer (DeepSeek V4 allows far more); thinking tokens need room too.
+        max_tokens = min(max_tokens or 32000, int(os.environ.get("HARNESS_MAX_OUTPUT_TOKENS", "32000")))
         model = self.model_for(role)
         fake = os.environ.get("HARNESS_FAKE_LLM")
         if fake:  # tests: canned answers per role, from a directory (<role>.<n>.txt for the n-th call, else <role>.txt)
@@ -71,6 +77,8 @@ class LLM:
                                              {"role": "user", "content": user}]}
         if json_mode:
             body["response_format"] = {"type": "json_object"}
+        if "deepseek.com" in self.cfg["LLM_BASE_URL"]:
+            body["thinking"] = {"type": "enabled" if self._thinking(role) else "disabled"}
         t0 = time.time()
         last: Exception | None = None
         for attempt in range(4):
