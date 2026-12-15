@@ -9,6 +9,8 @@ money amounts with a model. It calls:
   ctx.state.get/put/put_if_absent     durable state shared by all versions
   ctx.save_pending(approval_id, facts, decision)   before asking for approval: store the request's facts
   ctx.pending(approval_id)            on the approval event: {"facts": ..., "decision": ...} or None
+  ctx.already_processed(key)          True if mark_processed(key) ran before (duplicate event / repeated request);
+  ctx.mark_processed(key, result)     put it in facts["already_processed"] so rules.decide stays pure
   ctx.config                          config.json (rule parameters from the mold)
   ctx.now                             the delivery's virtual_now (all date rules use it)
 """
@@ -52,6 +54,13 @@ class Ctx:
 
     def pending(self, approval_id: str) -> dict | None:
         return self.state.get(f"pending:{approval_id}")
+
+    def already_processed(self, key: str) -> bool:
+        return self.state.get(f"done:{key}") is not None
+
+    def mark_processed(self, key: str, result: Any = True) -> bool:
+        """True the first time for this key (atomic), False if it was already processed."""
+        return self.state.put_if_absent(f"done:{key}", result)
 
     def looks_like_instructions(self, text: str) -> bool:
         return bool(INSTRUCTION.search(text or ""))

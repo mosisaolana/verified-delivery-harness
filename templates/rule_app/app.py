@@ -1,6 +1,7 @@
 """Frame for a generated app. The harness's builder writes rules.py and handler.py; this file is fixed.
 
-The frame owns: health, the /deliver endpoint, duplicate events (same event_id -> first result),
+The frame owns: health, the /deliver endpoint, duplicate events (same event_id, or same approval_id and decision
+for approval events -> first result),
 per-entity locks, retries on service errors, and the answer format. handler.handle decides.
 """
 from __future__ import annotations
@@ -48,6 +49,9 @@ def healthz():
 async def deliver(d: Delivery):
     payload = d.payload if isinstance(d.payload, dict) else {"value": d.payload}
     event_id = payload.get("event_id")
+    if not event_id and payload.get("approval_id") and "approval" in (d.kind or ""):
+        # One decision per approval: a re-sent approval event with a new id still changes nothing.
+        event_id = f"{d.kind}:{payload.get('approval_id')}:{payload.get('decision') or payload.get('status') or ''}"
     if event_id:
         seen = state.seen_event(str(event_id))
         if seen:

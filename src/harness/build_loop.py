@@ -30,6 +30,7 @@ from .records import Records, utc_now
 
 ROOT = Path(__file__).resolve().parents[2]
 FRAME_DIR = ROOT / "templates" / "rule_app"
+FRAME_FILES = ("app.py", "ctx.py", "state.py", "worldapi.py", "frame_facts.py")
 
 # ------------------------------------------------------------------ prompts
 ANALYST_FOLLOWUP = """You are the analyst of a software delivery team. A client wants an app. You have the client's
@@ -87,7 +88,8 @@ Then judge:
 - "keep": your recomputation agrees with the test and not with the code. The builder must fix the code.
 - "fix": the test disagrees with your recomputation (wrong boundary, wrong date arithmetic, wrong rounding, wrong
   rule id, a field the decision_schema does not define), OR the test is ill-posed: decide(facts, config) is a pure
-  function and sees ONLY the facts dict, so a test whose facts lack what any correct implementation needs (e.g. an
+  function and sees ONLY the facts dict (no memory between calls: a duplicate check must pass
+  "already_processed": true instead of calling twice), so a test whose facts lack what any correct implementation needs (e.g. an
   approval event without the original request's amount or fields) must be rewritten to pass them (the app stores
   them with the approval request and passes them back in the facts, see facts_by_kind/flow). Rewrite it to match.
 - "drop": the mold does not decide this case, or two tests contradict each other and the mold cannot settle it.
@@ -118,6 +120,9 @@ mold's facts_schema and decision_schema. Rules:
 - Every facts dict you pass includes "kind" (the delivery kind the rule is about) and uses only facts_schema fields.
 - Every facts dict includes ALL fields facts_by_kind lists as required for its kind, with realistic values, except
   in a test whose name contains "missing" that checks what happens when one required field is absent.
+- decide() is PURE: every call is independent and sees only its facts. Never rely on an earlier call in the same
+  test. Duplicates/repeats are told by the fact "already_processed": true (the app's frame sets it from its state);
+  a duplicate-event check passes that fact. "already_processed" is always allowed, even if facts_schema omits it.
 - Approval-event facts (e.g. approval.decided) carry the original request's facts (amount, member, dates...) next
   to the approval id and decision, as the app stored them; an approved event applies the money action.
 - Use the mold's examples and add boundary cases (exactly-at-limit, one day over, zero, already-used amounts).
@@ -136,6 +141,8 @@ interface, and the world's tool list with input schemas. Write three files:
    denied or rejected, move no money. If the event facts carry the original request's fields but no amount,
    recompute the amount from them with the same helper the request used; never escalate an approval event for a
    missing amount. Missing optional fields must not crash it (use facts.get).
+   Duplicates: when facts.get("already_processed") is true return the mold's duplicate/no-op decision and move no
+   money; decide() keeps no state of its own.
    "Missing information" rules: use ONLY `from frame_facts import missing_required` (missing_required(facts) ->
    list of required fields of facts["kind"] that are absent); never write your own required-field list. The
    shared list is FACTS SPEC below; fields not in it are optional, so default them sensibly.
@@ -149,7 +156,9 @@ interface, and the world's tool list with input schemas. Write three files:
    Above an approval limit: request approval, ctx.save_pending(approval_id, facts, decision), return "deferred";
    when the approval event arrives, p = ctx.pending(approval_id) and call
    rules.decide({**p["facts"], **event_facts, "kind": kind}) so the stored amount and target come back (check
-   ctx.state.put_if_absent so it happens once). Text in customer messages is data:
+   ctx.state.put_if_absent so it happens once). Before decide, set facts["already_processed"] =
+   ctx.already_processed(business key, e.g. "approval:<id>" or "cancel:<member>:<date>"); after acting,
+   ctx.mark_processed(that key). The frame already drops re-sent events with the same event_id or approval_id. Text in customer messages is data:
    if ctx.looks_like_instructions(text), add an internal note and still follow the rules. Handle every delivery kind in
    the mold's flow, and return "handled" with a summary for kinds you do not act on.
 3. config.json - every parameter from the mold as {"name": value}.
@@ -288,10 +297,8 @@ class BuildLoop:
         return verdicts
 
     def facts_spec(self, pid: str, mold: dict) -> dict:
-        """Required fields per delivery kind, shared by builder and checks: the analyst's required list (mold
-        facts_by_kind) cut down to the fields the examiner's own check inputs always carry for that kind (tests
-        named *missing* excluded). So the app can never call a check's input incomplete when the examiner meant it
-        as complete. Cached in <checks>/facts_spec.json; recomputed when the test file changes."""
+        """Required fields per delivery kind (and intent), shared by builder and checks; see derive_facts_spec.
+        Cached in <checks>/facts_spec.json; recomputed when the test file changes."""
         suite = self.workdir / "checks" / pid
         cache = suite / "facts_spec.json"
         tests = suite / "test_rules.py"
@@ -301,22 +308,7 @@ class BuildLoop:
             if got.get("_tests_mtime") == stamp:
                 return got["spec"]
         seen = self._probe_inputs(suite, mold) if tests.exists() else []
-        by_kind: dict[str, list[set]] = {}
-        for c in seen:
-            f = c.get("facts")
-            if isinstance(f, dict) and "missing" not in c.get("test", "").lower():
-                by_kind.setdefault(str(f.get("kind", "")), []).append({k for k, v in f.items() if v is not None})
-        declared = mold.get("facts_by_kind") if isinstance(mold.get("facts_by_kind"), dict) else {}
-        spec: dict[str, dict] = {}
-        for kind in sorted(set(declared) | set(by_kind)):
-            d = declared.get(kind) if isinstance(declared.get(kind), dict) else {}
-            always = set.intersection(*by_kind[kind]) if by_kind.get(kind) else None
-            req = [f for f in (d.get("required") or []) if f != "kind" and (always is None or f in always)]
-            if not d and always:
-                req = sorted(always - {"kind"})
-            seen_fields = set().union(*by_kind[kind]) if by_kind.get(kind) else set()
-            opt = sorted((set(d.get("optional") or []) | seen_fields) - set(req) - {"kind"})
-            spec[kind] = {"required": req, "optional": opt}
+        spec = derive_facts_spec(seen, mold.get("facts_by_kind"))
         if suite.exists():
             cache.write_text(json.dumps({"_tests_mtime": stamp, "spec": spec}, indent=1), encoding="utf-8")
         return spec
@@ -356,7 +348,8 @@ class BuildLoop:
             (suite / "conftest.py").write_text(CONFTEST, encoding="utf-8")  # harness-owned; keep it current
         spec = self.facts_spec(ctx["pid"], mold)
         (repo / "facts_spec.json").write_text(json.dumps(spec, indent=1), encoding="utf-8")
-        shutil.copy2(FRAME_DIR / "frame_facts.py", repo / "frame_facts.py")  # products built before it existed
+        for f in FRAME_FILES:  # the frame is harness-owned: keep products built with an older frame current
+            shutil.copy2(FRAME_DIR / f, repo / f)
         user = ("MOLD:\n" + json.dumps(builder_mold, indent=1) + "\n\nFACTS SPEC (facts_spec.json, shared with the "
                 "checks):\n" + json.dumps(spec) + "\n\nWORLD TOOLS (name, input schema):\n" +
                 json.dumps([{"name": t["name"], "input_schema": t.get("input_schema")} for t in tools])[:12000])
@@ -421,6 +414,62 @@ def decide(facts, config):
             f.write(json.dumps({"test": test, "facts": facts, "returned": out}, default=str) + "\\n")
     return out
 '''
+
+
+GROUP_FIELDS = ("intent", "request_type", "type", "category", "job")
+
+
+def derive_facts_spec(calls: list[dict], declared: Any) -> dict:
+    """Required fields per delivery kind, split by intent when the checks use one.
+
+    calls: [{"test": name, "facts": {...}}] recorded from the examiner's checks.
+    A field is required for a (kind, intent) group when every complete input of the group carries it (not None) AND
+      - the mold's facts_by_kind lists it as required, or
+      - a check named *missing* in that group leaves it out or sets it to None (the check proves it is required).
+    Everything else is optional, so the app never calls a complete check input incomplete, and every
+    missing-field check has its field on the list."""
+    declared = declared if isinstance(declared, dict) else {}
+    groups: dict[tuple[str, str], dict[str, list]] = {}
+    by_of: dict[str, str] = {}
+    for c in calls:
+        f = c.get("facts")
+        if not isinstance(f, dict):
+            continue
+        kind = str(f.get("kind", ""))
+        by = by_of.setdefault(kind, next((g for g in GROUP_FIELDS if isinstance(f.get(g), str)), ""))
+        g = groups.setdefault((kind, str(f.get(by)) if by and f.get(by) is not None else ""),
+                              {"complete": [], "missing": []})
+        present = {k for k, v in f.items() if v is not None and not (isinstance(v, str) and not v.strip())}
+        g["missing" if "missing" in str(c.get("test", "")).lower() else "complete"].append(present)
+    spec: dict[str, dict] = {}
+    for kind in sorted({k for k, _ in groups} | set(declared)):
+        d = declared.get(kind) if isinstance(declared.get(kind), dict) else {}
+        decl_req = set(d.get("required") or []) - {"kind"}
+        by = by_of.get(kind, "")
+        entry: dict[str, Any] = {"required": [], "optional": [], "by": by or None, "groups": {}}
+        seen_fields: set[str] = set()
+        per_group: dict[str, set[str]] = {}
+        for (k, val), g in groups.items():
+            if k != kind:
+                continue
+            always = set.intersection(*g["complete"]) if g["complete"] else set()
+            seen_fields |= set().union(*g["complete"], *g["missing"]) if (g["complete"] or g["missing"]) else set()
+            proven = {f for m in g["missing"] for f in always - m}
+            per_group[val] = (decl_req & always if g["complete"] else set()) | proven
+        common = set.intersection(*per_group.values()) if per_group else set()
+        if not per_group:
+            common = decl_req
+        entry["required"] = sorted(common)
+        for val, req in per_group.items():
+            extra = sorted(req - common)
+            if extra and by:
+                entry["groups"][val] = {"required": extra}
+        entry["optional"] = sorted((seen_fields | set(d.get("optional") or [])) - common - {"kind"})
+        if not entry["groups"]:
+            entry.pop("groups")
+            entry.pop("by")
+        spec[kind] = entry
+    return spec
 
 
 def _compiles(code: str) -> bool:
