@@ -41,6 +41,7 @@ sys.path.insert(0, str(ROOT / "src"))
 import httpx  # noqa: E402
 
 from harness.auth import sign  # noqa: E402
+from harness.server import load_dotenv  # noqa: E402  (the same .env reading as the harness)
 
 DEFAULT_RELAY_URL = "https://simhours.10academy.org/api/mcp/relay"
 
@@ -49,26 +50,9 @@ def log(msg: str) -> None:
     print(f"[{time.strftime('%H:%M:%S')}] {msg}", flush=True)
 
 
-def load_env(path: Path) -> dict[str, str]:
-    """KEY=VALUE lines of .env, tolerant of a Notepad BOM, CRLF, quotes and `export`. Shell variables win."""
-    found: dict[str, str] = {}
-    if path.exists():
-        for line in path.read_text(encoding="utf-8-sig").splitlines():
-            line = line.strip()
-            if not line or line.startswith("#") or "=" not in line:
-                continue
-            k, _, v = line.partition("=")
-            k = k.strip().removeprefix("export ").strip()
-            found[k] = v.strip().strip('"').strip("'")
-    for k, v in found.items():
-        if not os.environ.get(k):
-            os.environ[k] = v
-    return found
-
-
 def relay_settings() -> tuple[str, str]:
     env_file = ROOT / ".env"
-    load_env(env_file)
+    load_dotenv(env_file)
     url = os.environ.get("SIMHOURS_RELAY_URL", "").strip() or DEFAULT_RELAY_URL
     key = os.environ.get("SIMHOURS_RELAY_KEY", "").strip()
     if not url.startswith(("https://", "http://")) or " " in url or '"' in url:
@@ -77,7 +61,13 @@ def relay_settings() -> tuple[str, str]:
     if not key.startswith("swrelay."):
         raise SystemExit(f"SIMHOURS_RELAY_KEY in {env_file} is missing or does not start with 'swrelay.' "
                          "(paste the relay key Sim Hours showed at registration; never share it)")
-    print(f"relay URL: {url}   key: swrelay.…{key[-4:]}   (.env: {env_file})", flush=True)
+    secret = os.environ.get("HARNESS_SECRET", "")
+    if not secret:
+        raise SystemExit(f"HARNESS_SECRET is empty in {env_file}: set it (any long value) and restart the harness too")
+    import hashlib
+    print(f"relay URL: {url}   key: swrelay.…{key[-4:]}   (.env: {env_file})\n"
+          f"HARNESS_SECRET fingerprint {hashlib.sha256(secret.encode()).hexdigest()[:8]} "
+          "(the harness window prints the same at start; they must match)", flush=True)
     return url, key
 
 

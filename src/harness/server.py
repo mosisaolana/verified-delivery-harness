@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -245,21 +246,44 @@ def build_app(settings: Settings | None = None):
     return app
 
 
-def load_dotenv(path: Path = ROOT / ".env") -> None:
-    """Read KEY=VALUE lines from .env (git-ignored) into the environment, without overriding."""
+def load_dotenv(path: Path = ROOT / ".env") -> dict[str, str]:
+    """Read KEY=VALUE lines from .env (git-ignored) into the environment.
+
+    Tolerates a Notepad BOM, CRLF, quotes and `export`. When a key appears twice, the LAST non-empty value wins
+    (as in python-dotenv) and a warning names the key, so the harness and scripts/relay.py always agree.
+    A variable already set (non-empty) in the shell wins over the file."""
+    found: dict[str, str] = {}
     if not path.exists():
-        return
-    for line in path.read_text(encoding="utf-8").splitlines():
+        return found
+    seen: dict[str, int] = {}
+    for line in path.read_text(encoding="utf-8-sig").splitlines():
         line = line.strip()
-        if line and not line.startswith("#") and "=" in line:
-            k, _, v = line.partition("=")
-            os.environ.setdefault(k.strip(), v.strip().strip('"').strip("'"))
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        k, _, v = line.partition("=")
+        k = k.strip().removeprefix("export ").strip()
+        v = v.strip().strip('"').strip("'").strip()
+        seen[k] = seen.get(k, 0) + 1
+        if v:
+            found[k] = v
+    for k, n in seen.items():
+        if n > 1:
+            print(f"warning: {k} appears {n} times in {path}; using the last value. Delete the others.",
+                  file=sys.stderr, flush=True)
+    for k, v in found.items():
+        if not os.environ.get(k):
+            os.environ[k] = v
+    return found
 
 
 def main() -> None:
     import uvicorn
 
     load_dotenv()
+    import hashlib
+    sec = os.environ.get("HARNESS_SECRET", "")
+    print("HARNESS_SECRET " + (f"fingerprint {hashlib.sha256(sec.encode()).hexdigest()[:8]}" if sec else
+                               "NOT SET: only describe is served"), flush=True)
 
     logging.basicConfig(level=os.environ.get("LOG_LEVEL", "INFO"))
     port = int(os.environ.get("PORT", "8000"))
