@@ -138,18 +138,20 @@ class OrderPipeline:
         row = self.store.get_order(order["order_id"])
         if is_new:
             self._tasks[order["order_id"]] = asyncio.get_running_loop().create_task(self._run(order["order_id"]))
-            msg = "order accepted; working in the background"
-        else:
-            msg = "order already received; this is the same order"
-        return {"accepted": True, "product_id": row["product_id"], "message": msg}
+        # The same order_id again (a retry, or the same idempotency key in a new message) gets the SAME answer.
+        return {"accepted": True, "product_id": row["product_id"],
+                "message": "order accepted; working in the background"}
 
     def status(self, order_id: str) -> dict[str, Any]:
         row = self.store.get_order(order_id)
+        # Output schema: strings stay strings (never null); release appears only once there is one.
         if not row:
-            return {"order_id": order_id, "state": "failed", "stage": None, "note": "unknown order_id",
-                    "release": None}
-        return {"order_id": order_id, "state": row["state"], "stage": row["stage"], "note": row["note"],
-                "release": json.loads(row["release_json"]) if row["release_json"] else None}
+            return {"order_id": order_id, "state": "failed", "stage": "", "note": "unknown order_id"}
+        out = {"order_id": order_id, "state": row["state"] or "queued", "stage": row["stage"] or "",
+               "note": row["note"] or ""}
+        if row["release_json"]:
+            out["release"] = json.loads(row["release_json"])
+        return out
 
     # ---- background run ------------------------------------------------
     async def _run(self, order_id: str) -> None:

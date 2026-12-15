@@ -152,5 +152,6 @@ class TrafficChannel:
 
     @staticmethod
     def _answer(request_id: str, status: str, version: str | None, summary: str) -> dict[str, Any]:
+        # Output schema: served_by_version is a string ("" when no version served it), never null.
         return {"request_id": request_id, "status": status,
-                "served_by_version": version, "summary": summary}
+                "served_by_version": version or "", "summary": summary or ""}

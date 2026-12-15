@@ -57,3 +57,21 @@ def test_retry_with_same_webhook_id_acts_once_and_returns_first_answer(tmp_path)
         other = _call(c, 3, "submit_order", {"order_id": "ord-C", "kind": "change", "product_id": "nope"},
                       "msg_retry_2", now)
         assert other.status_code == 200 and store.get_order("ord-C") is not None
+
+
+def test_contract_output_shapes_have_no_nulls_and_same_order_same_answer(tmp_path):
+    """Sim Hours' contract check (2026-12-15): order_status and deliver answers must fit the output schema
+    (no nulls), and submit_order with the same order_id in a new message must give the same answer."""
+    import time
+    app = build_app(_settings(tmp_path))
+    with TestClient(app) as c:
+        now = int(time.time())
+        args = {"order_id": "ord-S", "kind": "change", "product_id": "nope"}
+        a = _call(c, 1, "submit_order", args, "msg_s1", now).json()["result"]
+        b = _call(c, 2, "submit_order", args, "msg_s2", now).json()["result"]
+        assert a == b
+        for name, targs in (("order_status", {"order_id": "unknown"}), ("order_status", {"order_id": "ord-S"}),
+                            ("deliver", {"product_id": "nope", "request_id": "r1", "kind": "ticket.created"})):
+            res = _call(c, 3, name, targs, f"msg_{name}_{len(targs)}", now).json()["result"]
+            out = res.get("structuredContent") or json.loads(res["content"][0]["text"])
+            assert all(v is not None for v in out.values()), (name, out)
