@@ -45,6 +45,41 @@ Release policy for generated apps: every check of a money rule passes in both ga
 90% of all checks pass; remaining failures are released as recorded known failures. Each role can be routed to its own model (`HARNESS_MODEL_<ROLE>`); routing changes
 go to `routing.jsonl` with reason and measured effect.
 
+## What the gym rehearsals taught (2026-12-15)
+
+Five real-model rehearsals against a fake client (`scripts/fake_gym_world.py`, Brightwater Gym) went from
+a cut-off mold to 61/63, 58/63, 39/41, 14/41 and finally 41/41 released. Each failure was structural, so each
+fix is in the harness, not in one product:
+
+- **Model latency.** DeepSeek V4 has thinking mode on by default; builder attempts took 4–6 minutes each and a
+  run about 25. Thinking is now off for every role unless `HARNESS_THINKING_<ROLE>=1`; the builder loop also
+  stops at `HARNESS_BUILD_DEADLINE_S` (default 900 s) and keeps its best attempt (ledger stage `implement`,
+  outcome `stopped`). `scripts/rebuild.py` replays only the gate (`--gate-only`), only the examiner review
+  (`--dispute`) or only the builder (`--attempts N`) on a saved run, and never publishes.
+- **One list of required fields (`facts_spec.json`).** 27 checks failed because the builder invented its own
+  "required fields" and escalated inputs the examiner meant as complete. The harness now derives one list per
+  delivery kind and intent (`build_loop.derive_facts_spec`): a field is required when every complete check
+  input of that group carries it and either the mold's `facts_by_kind` declares it or a `*missing*` check
+  leaves it out (None counts as missing). The list is found by running the checks once against a stub
+  `decide()`, written into the product, and read only through the frame's `frame_facts.missing_required()`.
+  The builder may not keep its own list. `tests/test_facts_spec.py` covers it.
+- **`decide()` stays pure; the frame owns state.** Approval events failed because the amount was not in the
+  event, and duplicate-approval checks called `decide()` twice expecting it to remember. Now the app stores the
+  request's facts when it asks for approval (`ctx.save_pending`), gets them back on the approval event
+  (`ctx.pending`), and passes `already_processed` as a fact (`ctx.already_processed` / `mark_processed`). The
+  frame also drops a re-sent approval event with the same approval id and decision. Every builder attempt
+  refreshes the frame files in the product.
+- **Disputes recompute, not re-read.** The examiner kept checks that were wrong (a $25 fee for a member of
+  14 months under a "first 12 months" rule) and checks no pure function could pass. A dispute now shows the
+  examiner the exact input and returned value of each failing check and asks it to recompute the expected
+  decision from the mold step by step before it may "keep"; checks that need state between calls or facts the
+  app cannot have are "fix". The old file is kept as `test_rules.v<ts>.py.bak`, every verdict is in
+  `gate/disputes-<product>.jsonl`, and money upper-bound checks the recomputation supports are never weakened.
+- **Output conventions.** Every decision cites its deciding rule, also on no-action outcomes, and a money
+  action of $0 is returned as the no-money outcome.
+- **Release rule unchanged:** every check of a money rule passes in both gate runs and at least 90% of all
+  checks pass; the rest are released as recorded known failures.
+
 ## Checks and the gate [built]
 
 The examiner's checks live in this repo under `checks/<suite>/`, never in a product repo.

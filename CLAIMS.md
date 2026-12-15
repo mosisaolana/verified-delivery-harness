@@ -14,6 +14,8 @@ no file behind it is removed, not kept.
 | 5 | The brief's ten examples and the change-order examples pass on every released version, checked twice by the gate. | `checks/halden/`, `gate/*.jsonl` |
 | 6 | No released version was built with access to the checks. | `src/harness/gate.py` (checks run from this repo against an exported copy); see gap G2 |
 | 7 | Release figures come from records, not by hand. | `scripts/report.py` → `RELEASES.md`, `RESULTS.md` |
+| 8 | In generated apps, the builder and the checks share one list of required fields per delivery kind and intent; a complete check input is never treated as missing information. | `src/harness/build_loop.py` (`derive_facts_spec`), `templates/rule_app/frame_facts.py`, `tests/test_facts_spec.py` |
+| 9 | Generated apps keep `decide()` pure: pending approvals and "already processed" come from the frame's state, and a re-sent approval event with the same approval id and decision changes nothing. | `templates/rule_app/app.py`, `templates/rule_app/ctx.py` (code only; no automated test yet, see G11) |
 
 ## Known gaps
 
@@ -24,9 +26,12 @@ no file behind it is removed, not kept.
 | G3 | The checks were written by the same author as the app (with Claude), not by an independent examiner model. |
 | G4 | Tool argument names of the real world are fitted at run time from the tools' schemas (`worldapi.fit_args`); mismatches show up only in a real run. |
 | G5 | Change orders for the refund desk are parsed with patterns for the brief's kinds of change (windows, bonus, approval limit); other sentences are recorded as `unparsed` in the mold and not applied. |
-| G7 | The build loop for unknown clients (`build_loop.py`) is tested end to end only with canned model answers (`tests/fake_llm/`); its first run with a real model will be on the Friday scenario or a rehearsal. |
+| G7 | The build loop's automated tests use canned model answers (`tests/fake_llm/`). Real-model runs so far are rehearsals against a fake client (Brightwater Gym, `scripts/fake_gym_world.py`) on Mosisa's PC; the last reached 41/41 only after replays (`scripts/rebuild.py`) with the fixes listed in DESIGN.md, and its records are not in this repo. A clean from-scratch real-model run is pending. |
 | G8 | Generated apps may be released with known failures on non-money checks (policy in DESIGN.md); they are listed in `gate/<product>.jsonl` as `known_failures`. If money checks still fail after 6 attempts, the order fails and the product has no live version (no safe fallback yet). |
 | G9 | The gate's end-to-end checks read tickets with keywords, not the model the live app uses, so a model misreading can pass the gate. Two misreadings found in a rehearsal (E4, E9) were fixed in the policy so either reading gives the right result (`checks/halden/test_examples.py`, last two tests). |
+| G10 | Disputes let the examiner rewrite its own checks after seeing what the code returned (never the code). This fixed wrong and ill-posed checks, but an examiner model could also bend a check toward the code. Guards: it must recompute from the mold, may not weaken a money upper bound, the old file is kept and every verdict is recorded (`gate/disputes-*.jsonl`); nobody reviews the verdicts by hand during a run. |
+| G11 | The frame's approval dedup and `ctx.pending` / `already_processed` helpers have no automated end-to-end test yet; they are exercised only by rehearsals. |
+| G12 | Model thinking mode is off by default for speed (DeepSeek V4 builder attempts went from 4–6 minutes to under a minute). Whether thinking improves first-attempt pass rates was not measured. |
 | G6 | Model cost per delivery needs `prices.json` filled from the provider's price page; until then RESULTS.md reports "no price". |
 
 ## Note to a client
