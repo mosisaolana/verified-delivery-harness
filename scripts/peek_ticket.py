@@ -29,6 +29,19 @@ async def main() -> None:
     w = json.loads(wj)
     print(f"order {oid}; app token {'set' if w.get('app_token') else 'MISSING'}")
     api = WorldAPI(w["mcp_url"], w.get("app_token", ""))
+    # First exactly as the app does it: schemas, argument fitting, retries.
+    import logging
+    logging.basicConfig(level=logging.WARNING, format="%(levelname)s %(name)s: %(message)s")
+    for tid in (sys.argv[1:] or ["TK-101"])[:1]:
+        try:
+            got = await api.call("helpdesk_get_ticket", ticket_id=tid)
+            print(f"app-style call OK, type {type(got).__name__}, keys {list(got)[:10] if isinstance(got, dict) else '-'}")
+        except Exception as e:  # noqa: BLE001
+            print(f"app-style call FAILED: {type(e).__name__}: {redact(str(e))[:600]}")
+        for c in api.calls:
+            print("  call:", redact({k: v for k, v in c.items()})[:600])
+        print(f"schemas loaded: {len(api.schemas)}; helpdesk_get_ticket schema: "
+              f"{json.dumps(api.schemas.get('helpdesk_get_ticket'))[:300]}")
     for tid in sys.argv[1:] or ["TK-101"]:
         for tool, args in (("helpdesk_get_ticket", {"ticket_id": tid}),):
             try:
