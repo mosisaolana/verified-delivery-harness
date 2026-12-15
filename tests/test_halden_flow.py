@@ -149,3 +149,42 @@ async def test_approval_round_trip_and_settlement(servers):
     assert sum(1 for r in s["refunds"] if r[0] == "HT-1002") == 1, s["refunds"]
     r3 = await deliver("wh:3", "refund.settled", {"event_id": "ev-3", "order_id": "HT-1002", "status": "failed"})
     assert "handed to a person" in r3["summary"], r3
+
+
+async def test_adversarial_deliveries(servers):
+    """Merged ticket: no reply, no money. A decision that arrives before its request is known changes nothing,
+    and the real one later still pays. A one-off payments failure is retried by the harness in the background
+    until the refund is made, once."""
+    url, wurl, work = servers
+    import copy
+    orders, tickets = copy.deepcopy(data.ORDERS), copy.deepcopy(data.TICKETS)
+    o9 = copy.deepcopy(orders["HT-1009"]); o9["order_id"] = "HT-2009"; orders["HT-2009"] = o9
+    t9 = json.loads(json.dumps(tickets["E9"]).replace("HT-1009", "HT-2009")); t9["ticket_id"] = "A9"; tickets["A9"] = t9
+    await call(wurl, "x", "test_seed", {"orders": orders, "tickets": tickets})
+
+    async def deliver(rid, kind, payload):
+        return await call(url, SECRET, "deliver", {"product_id": "halden-trail", "request_id": rid, "kind": kind,
+                                                   "virtual_now": "2026-12-14T11:00:00Z", "payload": payload})
+    # merged
+    await call(wurl, "x", "test_merge", {"ticket_id": "E5", "into": "E1"})
+    d = await deliver("adv-merged", "ticket.created", {"ticket_id": "E5"})
+    s = await call(wurl, "x", "test_state")
+    assert "merged" in d["summary"] and not any(r[0] == "E5" for r in s["replies"]), d
+    # decision for an approval nobody asked for yet
+    d = await deliver("adv-early", "approval.decided", {"event_id": "ev-early", "approval_id": "ap-zz",
+                                                         "decision": "approved"})
+    assert "not one of ours" in d["summary"], d
+    # one-off payments failure on a plain refund (A9, a copy of E9): deferred now, refunded later, once
+    await call(wurl, "x", "test_fail_tool", {"tool": "payments_refund", "n": 1})
+    d = await deliver("adv-fail", "ticket.created", {"ticket_id": "A9"})
+    assert d["status"] == "deferred" and "service error" in d["summary"], d
+    for _ in range(40):
+        await asyncio.sleep(0.5)
+        s = await call(wurl, "x", "test_state")
+        if any(r[0] == "HT-2009" for r in s["refunds"]):
+            break
+    assert sum(1 for r in s["refunds"] if r[0] == "HT-2009") == 1, s["refunds"]
+    # the same ticket delivered again afterwards: same decision, no second refund
+    d2 = await deliver("adv-fail-2", "ticket.created", {"ticket_id": "A9"})
+    s = await call(wurl, "x", "test_state")
+    assert "43.43" in d2["summary"] and sum(1 for r in s["refunds"] if r[0] == "HT-2009") == 1, (d2, s["refunds"])

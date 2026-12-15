@@ -186,7 +186,9 @@ async def handle(item: dict, http: httpx.AsyncClient, local: str, secret: str) -
         base = local.rsplit("/mcp", 1)[0]
         try:  # the front door passes it to the product's live version (approval.decided etc.)
             r = await post_local(http, base + "/inbound", secret, json.dumps(msg, default=str).encode(), None)
-            log(f"   webhook {msg['type']} -> app: {r.text[:200]}")
+            log(f"   webhook {msg['type']} -> app: {r.status_code} {r.text[:200]}")
+            if r.status_code >= 300:
+                return None, {"code": "not_ready", "message": f"harness answered {r.status_code}: {r.text[:200]}"}
         except httpx.HTTPError as e:
             return None, {"code": "harness_unreachable", "message": repr(e)[:500]}
         return {}, None

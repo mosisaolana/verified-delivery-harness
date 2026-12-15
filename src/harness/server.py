@@ -121,7 +121,7 @@ class SimHoursAuth:
         prod = store.product_for_run(str(msg.get("run_id") or "")) if store else None
         if not prod or traffic is None:
             log.warning("webhook %s for run %s: no product yet", msg.get("type"), msg.get("run_id"))
-            return await _json(send, 200, {"status": "ignored", "summary": "no product for this run"})
+            return await _json(send, 503, {"status": "ignored", "summary": "no product for this run yet"})
         raw = msg.get("body")
         if isinstance(raw, (str, bytes)):
             try:

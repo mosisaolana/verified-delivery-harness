@@ -319,9 +319,13 @@ def parse_refund_change(text: str, virtual_now: str | None, name: str) -> tuple[
             period["holiday"] = {"delivered_from": f"{year}-{m1:02d}-{d1:02d}",
                                  "delivered_to": f"{y2}-{m2:02d}-{d2:02d}", "window_days": days[0]}
             understood.add(i)
-        elif re.search(r"(refund window|full refund|return window)", low) and days and not ds:
-            period["refund_window_days"] = days[0]
-            understood.add(i)
+        elif not ds and not re.search(r"\blate\b|store credit", low):
+            m = (re.search(r"(?:refund|return) window[^.;]*?(\d{1,3})[- ]days?", low)
+                 or re.search(r"(\d{1,3})[- ]days?[^.;]*?(?:for a full refund|refund window|return window)", low)
+                 or re.search(r"full refund[^.;]*?within (\d{1,3}) days", low))
+            if m:
+                period["refund_window_days"] = int(m.group(1))
+                understood.add(i)
         m = (re.search(r"(\d+(?:\.\d+)?)\s*%\s*(?:bonus|extra|more|on top|uplift|top-up)", low)
              or re.search(r"bonus of (\d+(?:\.\d+)?)\s*%", low))
         if m and "credit" in low:
@@ -329,7 +333,10 @@ def parse_refund_change(text: str, virtual_now: str | None, name: str) -> tuple[
             period["credit_bonus_pct"] = int(v) if v.is_integer() else v
             understood.add(i)
         if "approv" in low and _dollars(s):
-            period["approval_limit"] = _dollars(s)[-1]
+            # The NEW limit: the amount after "to"/"now"/"above"/"over"/..., not an old one in brackets.
+            m = re.search(r"(?:\bto|\bnow(?: is)?|above|over|more than|exceeding|greater than|at)\s+\$\s*"
+                          r"(\d[\d,]*(?:\.\d\d)?)", low)
+            period["approval_limit"] = f"{float(m.group(1).replace(',', '')):.2f}" if m else _dollars(s)[0]
             understood.add(i)
         if "label" in low and "fee" in low and _dollars(s):
             period["label_fee"] = _dollars(s)[-1]

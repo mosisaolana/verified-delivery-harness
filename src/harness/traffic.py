@@ -119,6 +119,10 @@ class TrafficChannel:
             status = out.get("status")
             if status not in TERMINAL:
                 status = "rejected"
+            if status == "deferred" and out.get("retry"):
+                # The app hit a passing service error (or cannot read a decision yet): hand it the same
+                # delivery again in the background until it finishes. Its actions are idempotent.
+                asyncio.get_running_loop().create_task(self._retry_later(args))
             return self._answer(request_id, status, version, str(out.get("summary", ""))[:2000])
         except (httpx.HTTPError, json.JSONDecodeError) as e:
             log.exception("delivery %s failed on %s", request_id, version)
@@ -131,7 +135,7 @@ class TrafficChannel:
             if running.inflight == 0:
                 running.idle.set()
 
-    async def _retry_later(self, args: dict[str, Any], delays: tuple[float, ...] = (5, 15, 45)) -> None:
+    async def _retry_later(self, args: dict[str, Any], delays: tuple[float, ...] = (5, 10, 20, 40, 80)) -> None:
         for d in delays:
             await asyncio.sleep(d)
             version = self.live_version(args.get("product_id"))
@@ -143,6 +147,8 @@ class TrafficChannel:
                 resp = await self._client.post(f"{running.url}/deliver", json=body, timeout=self.deadline_s)
                 resp.raise_for_status()
                 out = resp.json()
+                if out.get("status") == "deferred" and out.get("retry"):
+                    continue  # still a passing error: try again after the next delay
                 # The answer Sim Hours got stays "deferred"; record what finally happened.
                 self.store.finish_delivery(args["request_id"], "deferred", version,
                                            f"finished later: {out.get('status')}: {out.get('summary', '')}"[:2000])

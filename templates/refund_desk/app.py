@@ -79,13 +79,14 @@ async def deliver(d: Delivery):
         if kind.startswith("approval"):
             return await on_approval(payload, d.virtual_now)
         if kind.startswith("refund"):
-            return await on_settled(payload)
-        if kind.startswith("ticket") or (not kind and ("ticket_id" in payload or "ticket" in payload)):
+            return await on_settled(payload, kind)
+        if kind.startswith("ticket") or "ticket_id" in payload or "ticket" in payload:
             return await on_ticket(payload, d.virtual_now)
         return {"status": "handled", "summary": f"no action for {kind or 'event'} (refund desk {VERSION})"}
     except WorldCallError as e:
         log.exception("world error")
-        return {"status": "deferred", "summary": f"service error, will retry: {str(e)[:200]}"}
+        # retry: the harness hands this delivery to the app again in the background (every action is idempotent)
+        return {"status": "deferred", "summary": f"service error, will retry: {str(e)[:200]}", "retry": True}
 
 
 # ------------------------------------------------------------------ tickets
@@ -207,9 +208,11 @@ async def on_ticket(payload: dict, virtual_now: str | None) -> dict:
         ticket = dict(payload.get("ticket") or payload)
         try:
             fetched = await world.call("helpdesk_get_ticket", ticket_id=tid)
+            merged = None
             if isinstance(fetched, dict):
+                merged = _get(fetched, "merged_into")  # the live world puts it beside "ticket", not inside
                 ticket = {**ticket, **(fetched.get("ticket") or fetched)}
-            merged = _get(ticket, "merged_into")
+            merged = merged or _get(ticket, "merged_into")
             if merged:  # a merged ticket takes no reply: the ticket it was merged into carries the case
                 return {"status": "handled", "summary": f"ticket merged into {merged}; nothing to do here"}
         except WorldCallError:
@@ -461,7 +464,7 @@ async def on_approval(payload: dict, virtual_now: str | None) -> dict:
     appr = None
     for _ in range(10):  # the decision can overtake our own record of the request by a moment
         appr = state.get_approval(aid)
-        if not appr:  # the decision may name our request by its subject (the ticket id) instead of its id
+        if not appr and not aid:  # no approval id at all: the decision may name our request by its subject
             subj = _get(payload, "subject", "ticket_id", default="")
             appr = state.approval_for_ticket(str(subj)) if subj else None
             aid = appr["approval_id"] if appr else aid
@@ -479,7 +482,8 @@ async def on_approval(payload: dict, virtual_now: str | None) -> dict:
         except WorldCallError:
             pass
         if decision not in APPROVE_WORDS + REJECT_WORDS:
-            return {"status": "deferred", "summary": f"approval {aid}: decision not readable yet ({decision or 'none'})"}
+            return {"status": "deferred", "retry": True,
+                    "summary": f"approval {aid}: decision not readable yet ({decision or 'none'})"}
     approved = decision in APPROVE_WORDS or payload.get("approved") is True
     async with locks[f"d:{appr['decision_key']}"]:
         if not state.decide_approval(aid, "approved" if approved else "rejected", event_id):
@@ -517,14 +521,18 @@ async def on_approval(payload: dict, virtual_now: str | None) -> dict:
         return res
 
 
-async def on_settled(payload: dict) -> dict:
+async def on_settled(payload: dict, kind: str = "refund.settled") -> dict:
     """refund.settled: a settled refund needs nothing. A refund that FAILED to settle means the customer
     has not been paid: note it on the ticket and hand it to a person (once per event)."""
     event_id = str(_get(payload, "event_id", "webhook_id", "id", default=""))
     if event_id and state.seen_event(event_id):
         return {"status": "handled", "summary": f"duplicate event {event_id}: nothing changed"}
-    st = str(_get(payload, "status", "outcome", "result", "state", default="settled")).lower()
-    if st in ("settled", "succeeded", "success", "ok", "completed", "paid"):
+    st = str(_get(payload, "status", "outcome", "result", "state", default="")).lower()
+    failed_words = ("fail", "reject", "return", "declin", "revers", "error", "bounce")
+    failed = any(w in st for w in failed_words) or any(w in kind for w in failed_words)
+    if not failed and not ("settled" in kind or st in ("settled", "succeeded", "success", "ok", "completed", "paid")):
+        res = {"status": "handled", "summary": f"{kind or 'refund event'}: nothing to do ({st or 'no status'})"}
+    elif not failed:
         res = {"status": "handled", "summary": f"refund settled ({_get(payload, 'refund_id', 'id', default='')})"}
     else:
         oid = str(_get(payload, "order_id", default=""))

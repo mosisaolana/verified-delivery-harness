@@ -196,6 +196,10 @@ def payments_find_orders(query: str) -> dict:
 
 @mcp.tool()
 def payments_refund(order_id: str, line_id: str, amount: int, reason: str, idempotency_key: str) -> dict:
+    if W.get("fail_tool", {}).get("payments_refund", 0) > 0:  # a one-off failure the app cannot retry by itself
+        W["fail_tool"]["payments_refund"] -= 1
+        return err("internal_error", "payments backend hiccup")
+
     def do():
         line = _line(order_id, line_id)
         if line is None:
@@ -323,6 +327,18 @@ def practice_reset(instance: str | None = None) -> dict:
     if snap:
         W.update(copy.deepcopy(snap))
     return ok({"reset": True})
+
+
+@mcp.tool()
+def test_fail_tool(tool: str, n: int) -> dict:
+    W.setdefault("fail_tool", {})[tool] = n
+    return {"ok": True}
+
+
+@mcp.tool()
+def test_merge(ticket_id: str, into: str) -> dict:
+    W["tickets"][ticket_id]["merged_into"] = into
+    return {"ok": True}
 
 
 @mcp.tool()
