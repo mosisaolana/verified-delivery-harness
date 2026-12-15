@@ -89,6 +89,21 @@ Sim Hours → My agents → new **Harness (Factory contract v1)**, URL
 `.env` as `HARNESS_SECRET=...`, then restart window 1 (Ctrl+C, step 1 again).
 `/healthz` should now show `"secret_configured": true`.
 
+### If Check health says `endpoint_unreachable`: use Relay instead (no tunnel)
+
+On 2026-12-15 Sim Hours never reached the ngrok address (no request in the ngrok inspector at
+http://127.0.0.1:4040, `http_status: null`), while other clients reached it. Relay turns the
+direction round: the harness connects out to Sim Hours.
+
+1. Sim Hours → My agents → Endpoints → New endpoint: contract **factory**, transport **Relay**.
+   Copy the relay key it shows once into `.env` as `SIMHOURS_RELAY_KEY=swrelay.v1....` and the relay
+   address as `SIMHOURS_RELAY_URL=https://.../api/mcp/relay`.
+2. `.env` also needs `HARNESS_SECRET=` set to any long random value of your own (the relay client signs
+   each call to the local front door with it, so the auth path is the same as over https).
+3. Window 1: the harness as in step 1. Window 2 (instead of ngrok): `python scripts\relay.py --probe`
+   once (prints the relay's tools, no key), then `python scripts\relay.py` and leave it running.
+4. Press Check health on the Relay endpoint. Each call shows one line in window 2.
+
 ## 4. Contract check
 
 Run the contract check scenario in Sim Hours. It can be run as often as you
