@@ -410,7 +410,8 @@ class OrderPipeline:
                     reviewed.update(related)
                     self._set(oid, "building", "dispute", f"examiner reviewing {', '.join(related)}")
                     assertions = [a for r in res.get("runs", []) for a in r.get("assertions", [])]
-                    verdicts = await loop.dispute(ctx, mold, suite, related, assertions, people)
+                    calls = {k: v for r in res.get("runs", []) for k, v in r.get("calls", {}).items()}
+                    verdicts = await loop.dispute(ctx, mold, suite, related, assertions, people, calls)
                     asks = [v for v in verdicts if v.get("verdict") == "ask" and v.get("person_id") and v.get("question")]
                     if asks and ask_person:
                         for v in asks[:3]:
@@ -419,7 +420,7 @@ class OrderPipeline:
                                 {"rule_tests": v.get("test"), "person_id": v["person_id"], "question": v["question"],
                                  "answer": answer})
                         (repo / "mold.json").write_text(json.dumps(mold, indent=2) + "\n", encoding="utf-8")
-                        verdicts = await loop.dispute(ctx, mold, suite, related, assertions, people)
+                        verdicts = await loop.dispute(ctx, mold, suite, related, assertions, people, calls)
                     if any(v.get("verdict") in ("fix", "drop") for v in verdicts):
                         continue  # re-run the gate on the same commit with the corrected checks
                 break

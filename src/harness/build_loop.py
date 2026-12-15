@@ -78,17 +78,26 @@ PART 2 keys (you are given part 1): facts_schema, facts_by_kind, decision_schema
 Reply with the JSON object only."""
 
 EXAMINER_DISPUTE = """You are the examiner. You wrote the checks below from the MOLD. The builder's code (which you never see)
-keeps failing some of them. Re-read the mold and judge each FAILING test on its own: is it a faithful, unambiguous
-reading of the mold's rules and parameters? The assertion lines show what the code returned.
-- "keep": the test is right; the builder must fix the code.
-- "fix": the test misreads the mold (wrong boundary, wrong rounding, a field the decision_schema does not define, or
-  a case the mold leaves open); rewrite it to match the mold.
-- "drop": the mold does not decide this case at all, or two tests contradict each other and the mold cannot settle it.
-- "ask": only the client can settle it (e.g. is "within 12 months" inclusive?); give "person_id" (from the PEOPLE
-  list) and one short "question". The answer will be added to the mold and you will be asked again.
-Check that all tests for the same rule agree with each other at boundaries (exactly at a limit, one day over).
-If the mold has CLARIFICATIONS, they override your earlier reading. Never weaken a money upper-bound check. Reply with one JSON line {"verdicts": [{"test": "...", "verdict":
-"keep|fix|drop|ask", "reason": "...", "person_id": "...", "question": "..."}]} and then, only if anything changed, the whole updated test file as
+keeps failing some of them. Do NOT assume your test is right. For EACH failing test, in its "work" field:
+  1. copy the exact input facts the test passes (given under FAILING CALLS),
+  2. apply the mold's rules and parameters to that input step by step (dates: count the months/days explicitly
+     from the input dates and "now"; money: show the arithmetic),
+  3. state the expected decision you get, then compare it with what the test asserts and what the code returned.
+Then judge:
+- "keep": your recomputation agrees with the test and not with the code. The builder must fix the code.
+- "fix": the test disagrees with your recomputation (wrong boundary, wrong date arithmetic, wrong rounding, wrong
+  rule id, a field the decision_schema does not define), OR the test is ill-posed: decide(facts, config) is a pure
+  function and sees ONLY the facts dict, so a test whose facts lack what any correct implementation needs (e.g. an
+  approval event without the original request's amount or fields) must be rewritten to pass them (the app stores
+  them with the approval request and passes them back in the facts, see facts_by_kind/flow). Rewrite it to match.
+- "drop": the mold does not decide this case, or two tests contradict each other and the mold cannot settle it.
+- "ask": only the client can settle it (e.g. is "within 12 months" inclusive?); give "person_id" (from PEOPLE) and
+  one short "question". The answer is added to the mold and you will be asked again.
+Check that all tests for the same rule agree with each other at boundaries. CLARIFICATIONS in the mold override
+your earlier reading. Never weaken a money upper-bound check that your recomputation supports.
+Reply with one JSON object {"verdicts": [{"test": "...", "work": "...", "verdict": "keep|fix|drop|ask",
+"reason": "...", "person_id": "...", "question": "..."}]} and then, only if anything changed, the whole updated test
+file as
 === FILE: test_rules.py ===
 <content>
 === END ==="""
@@ -240,7 +249,7 @@ class BuildLoop:
         return suite
 
     async def dispute(self, ctx: dict, mold: dict, suite: Path, failing: list[str], assertions: list[str],
-                      people: list[dict] | None = None) -> list[dict]:
+                      people: list[dict] | None = None, calls: dict | None = None) -> list[dict]:
         """The examiner re-reads tests the builder keeps failing. The builder never sees this exchange."""
         import time
         t0 = time.time()
@@ -250,13 +259,19 @@ class BuildLoop:
                                             "clarifications")}
         user = ("MOLD:\n" + json.dumps(visible, indent=1) + "\n\nPEOPLE: " + json.dumps(people or []) +
                 "\n\nFAILING TESTS: " + ", ".join(failing) +
+                "\n\nFAILING CALLS (exact input facts each failing test passed, and what the code returned):\n" +
+                json.dumps({k: v for k, v in (calls or {}).items() if k in set(failing)}, default=str)[:12000] +
                 "\n\nASSERTION LINES:\n" + "\n".join(assertions) + "\n\nCURRENT TEST FILE:\n" + test_file.read_text())
         text, usage = await self.llm.chat("examiner", EXAMINER_DISPUTE, user)
-        first = text.strip().splitlines()[0] if text.strip() else "{}"
+        head = text.split("=== FILE:")[0].strip() or "{}"
         try:
-            verdicts = parse_json(first).get("verdicts", [])
-        except ValueError:
-            verdicts = []
+            h = head.strip().strip("`").removeprefix("json").strip()
+            verdicts = json.JSONDecoder().raw_decode(h[h.find("{"):])[0].get("verdicts", [])
+        except (ValueError, AttributeError):
+            try:
+                verdicts = parse_json(head.splitlines()[0]).get("verdicts", [])
+            except (ValueError, IndexError):
+                verdicts = []
         files = parse_files(text)
         changed = False
         if "test_rules.py" in files and _compiles(files["test_rules.py"]) and \

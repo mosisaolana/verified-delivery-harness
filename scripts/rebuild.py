@@ -2,6 +2,7 @@
 
     python scripts/rebuild.py --gate-only                 # rerun the examiner checks on the product as it is
     python scripts/rebuild.py --attempts 3                # rerun the builder loop on the saved mold and checks
+    python scripts/rebuild.py --dispute                   # examiner re-checks the failing checks, then gate again
 
 Defaults point at the last rehearsal (.rehearsal/w, the only product there). It reuses the saved
 mold.json, the examiner's checks (<work>/checks/<product>) and the world's tool list, so a builder or
@@ -30,6 +31,7 @@ async def main() -> None:
     ap.add_argument("--product")
     ap.add_argument("--attempts", type=int, default=3)
     ap.add_argument("--gate-only", action="store_true")
+    ap.add_argument("--dispute", action="store_true")
     a = ap.parse_args()
     load_dotenv()
     import os
@@ -53,7 +55,7 @@ async def main() -> None:
     mold = json.loads((repo / "mold.json").read_text())
     money = [r.get("id") for r in mold.get("rules", []) if isinstance(r, dict) and r.get("money")]
 
-    if a.gate_only:
+    if a.gate_only or a.dispute:
         deployer = Deployer(work)
         commit = git(repo, "rev-parse", "HEAD")
         d = deployer.export_commit(repo, commit, pid, f"replay-{int(time.time())}")
@@ -72,6 +74,15 @@ async def main() -> None:
                 print(f"    returned: {json.dumps(c['returned'], default=str)[:400]}")
         for line in r.get("assertions", [])[:20]:
             print("  " + line[:200])
+        if a.dispute and r["failures"] and not isinstance(suite, str):
+            failing = sorted({f.split("::")[-1] for f in r["failures"]})
+            print(f"\nExaminer reviewing {len(failing)} failing checks (recomputes each from the mold)...", flush=True)
+            loop = BuildLoop(LLM(None), records, work)
+            verdicts = await loop.dispute({"pid": pid, "oid": f"replay-{int(time.time())}", "run_id": "replay"},
+                                          mold, Path(suite), failing, r.get("assertions", []), [], r.get("calls", {}))
+            for v in verdicts:
+                print(f"  {v.get('verdict', '?'):5} {v.get('test')}: {str(v.get('reason', ''))[:300]}")
+            print("\nNow run --gate-only again to see the result.")
         return
 
     store = Store(work / "harness.db")
