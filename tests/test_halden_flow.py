@@ -68,6 +68,13 @@ async def test_halden_order_to_change(servers):
                                             "kind": "ticket.created", "virtual_now": "2026-12-14T10:00:00Z",
                                             "payload": {"ticket_id": "E1"}})
     assert d["status"] == "handled" and d["served_by_version"] == "v1" and "172" in d["summary"]
+    # Re-delivered case (same ticket, new request id): same answer, no second refund.
+    d2 = await call(url, SECRET, "deliver", {"product_id": "halden-trail", "request_id": "q1-again",
+                                             "kind": "ticket.created", "virtual_now": "2026-12-14T10:05:00Z",
+                                             "payload": {"ticket_id": "E1"}})
+    assert (d2["status"], d2["summary"]) == (d["status"], d["summary"]), (d, d2)
+    s = await call(wurl, "x", "test_state")
+    assert sum(1 for r in s["refunds"] if r[0] == "HT-1001") == 1, s["refunds"]
 
     change = {**o, "order_id": "ord-2", "kind": "change", "product_id": "halden-trail",
               "virtual_now": "2026-12-14T12:00:00Z",
