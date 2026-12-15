@@ -39,6 +39,26 @@ def _free_port() -> int:
         return s.getsockname()[1]
 
 
+def _safe_extract(tf: tarfile.TarFile, dest: Path) -> None:
+    """Extract only regular files and directories that stay inside dest.
+
+    Python 3.12 (and recent 3.8-3.11 patch releases) have extractall(filter="data");
+    older Pythons do not, so the same safety checks are done here by hand.
+    """
+    root = dest.resolve()
+    members = []
+    for m in tf.getmembers():
+        target = (root / m.name).resolve()
+        if root != target and root not in target.parents:
+            raise RuntimeError(f"unsafe path in archive: {m.name}")
+        if m.isfile() or m.isdir():
+            members.append(m)
+    try:
+        tf.extractall(root, members=members, filter="data")
+    except TypeError:  # this Python has no filter= argument
+        tf.extractall(root, members=members)
+
+
 @dataclass
 class Running:
     product_id: str
@@ -75,7 +95,7 @@ class Deployer:
         archive = subprocess.run(["git", "-C", str(repo_dir), "archive", "--format=tar", commit],
                                  check=True, capture_output=True).stdout
         with tarfile.open(fileobj=io.BytesIO(archive)) as tf:  # portable (Windows has no tar in PATH sometimes)
-            tf.extractall(dest, filter="data")
+            _safe_extract(tf, dest)
         return dest
 
     async def start(self, product_id: str, version: str, app_dir: Path, env: dict[str, str],

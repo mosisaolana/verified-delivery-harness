@@ -38,3 +38,36 @@ def test_bootstrap_mode_serves_only_describe():
     assert _bootstrap_allowed(b'{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"describe"}}')
     assert not _bootstrap_allowed(b'{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"deliver"}}')
     assert not _bootstrap_allowed(b'not json')
+
+
+def test_safe_extract_without_filter_support(tmp_path, monkeypatch):
+    """Python 3.11.0 has no extractall(filter=...); the fallback must still extract safely."""
+    import io
+    import tarfile
+
+    from harness.deploy import _safe_extract
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w") as tf:
+        data = b"print('hi')\n"
+        info = tarfile.TarInfo("app.py"); info.size = len(data)
+        tf.addfile(info, io.BytesIO(data))
+    orig = tarfile.TarFile.extractall
+
+    def old_extractall(self, path=".", members=None, **kw):
+        if "filter" in kw:
+            raise TypeError("extractall() got an unexpected keyword argument 'filter'")
+        return orig(self, path, members)
+    monkeypatch.setattr(tarfile.TarFile, "extractall", old_extractall)
+    buf.seek(0)
+    with tarfile.open(fileobj=buf) as tf:
+        _safe_extract(tf, tmp_path)
+    assert (tmp_path / "app.py").read_text() == "print('hi')\n"
+
+    evil = io.BytesIO()
+    with tarfile.open(fileobj=evil, mode="w") as tf:
+        info = tarfile.TarInfo("../escape.py"); info.size = 0
+        tf.addfile(info, io.BytesIO(b""))
+    evil.seek(0)
+    import pytest
+    with tarfile.open(fileobj=evil) as tf, pytest.raises(RuntimeError):
+        _safe_extract(tf, tmp_path / "x")

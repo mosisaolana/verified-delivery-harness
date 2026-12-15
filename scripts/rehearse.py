@@ -20,7 +20,11 @@ import sys
 import time
 from pathlib import Path
 
+import logging
+
 import httpx
+
+logging.disable(logging.INFO)  # the MCP client logs every HTTP request at INFO
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
@@ -91,12 +95,16 @@ async def run(world_name: str) -> None:
     shutil.rmtree(work, ignore_errors=True)
     hp, wp = free_port(), free_port()
     script = {"gym": "fake_gym_world.py", "halden": "fake_halden_world.py"}[world_name]
-    world = subprocess.Popen([sys.executable, str(ROOT / "scripts" / script)], env={**os.environ, "PORT": str(wp)})
+    work.mkdir(parents=True, exist_ok=True)
+    logf = open(work / "processes.log", "ab")  # keep the console readable; server logs go here
+    world = subprocess.Popen([sys.executable, str(ROOT / "scripts" / script)], env={**os.environ, "PORT": str(wp)},
+                             stdout=logf, stderr=subprocess.STDOUT)
     env = {**os.environ, "HARNESS_SECRET": SECRET, "PORT": str(hp), "HARNESS_WORKDIR": str(work / "w"),
            "HARNESS_RECORDS_DIR": str(work / "records"), "PYTHONPATH": str(ROOT / "src")}
     for k in ("HARNESS_GH_APP_ID", "SIMHOURS_GIT_REMOTE"):  # rehearsals never create real repos
         env.pop(k, None)
-    harness = subprocess.Popen([sys.executable, "-m", "harness"], env=env)
+    harness = subprocess.Popen([sys.executable, "-m", "harness"], env=env, stdout=logf, stderr=subprocess.STDOUT)
+    print(f"Server logs: {work / 'processes.log'}")
     url, wurl = f"http://127.0.0.1:{hp}/mcp", f"http://127.0.0.1:{wp}/mcp"
     try:
         wait(f"http://127.0.0.1:{hp}/healthz"); wait(wurl)
