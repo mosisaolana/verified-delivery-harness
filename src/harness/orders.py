@@ -418,7 +418,8 @@ class OrderPipeline:
             clar = [c for c in mold.get("clarifications", [])]
             return ("These checks failed (names only): " + ", ".join(failing[:30]) +
                         "\nRules they cover:\n" + "\n".join(f"{i}: {rules_by_id.get(i, '?')}" for i in ids) +
-                        ("\nClient clarifications:\n" + json.dumps(clar) if clar else "") +
+                        ("\nClarifications (client answers and the examiner's reading of rules it re-checked; they "
+                     "override your own reading):\n" + json.dumps(clar) if clar else "") +
                         # What the code returned for which input (a bug report; the expected values stay hidden).
                         ("\nInputs in failing checks and what your decide() returned (these returns are wrong for "
                          "the rule named in the check):\n" + json.dumps(best.get("calls") or {}, default=str)[:6000]
@@ -605,6 +606,18 @@ class OrderPipeline:
                         f"{k} {c}" for k, c in sorted(tally.items())) or "none parsed (answer not understood)") +
                         ("" if ask_person or not tally.get("ask") else "; 'ask' verdicts need the client, not "
                          "reachable here"))
+                    kept = [v for v in verdicts if v.get("verdict") == "keep" and v.get("test")]
+                    if kept:
+                        # The examiner stands by these checks: its reading of the mold becomes a clarification the
+                        # builder sees next (otherwise a builder convinced of its own reading repeats itself).
+                        clar = mold.setdefault("clarifications", [])
+                        for v in kept:
+                            rid = (re.findall(r"test_(R\d+[a-z]?)", v["test"]) or ["?"])[0]
+                            reading = (f"{v['test']}: {v.get('reason', '')} Working: {v.get('work', '')}")[:700]
+                            if not any(c.get("reading") == reading for c in clar if isinstance(c, dict)):
+                                clar.append({"from": "examiner (dispute kept the check)", "rule": rid,
+                                             "reading": reading})
+                        (repo / "mold.json").write_text(json.dumps(mold, indent=2) + "\n", encoding="utf-8")
                     if any(v.get("verdict") in ("fix", "drop") for v in verdicts):
                         continue  # re-run the gate on the same commit with the corrected checks
                 break
