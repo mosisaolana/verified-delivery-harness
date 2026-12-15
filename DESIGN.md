@@ -173,3 +173,9 @@ sandbox's `SIMHOURS_MODEL_*`, else DeepSeek; without any, keyword reading is use
 `publish.py`: on our machine the harness acts as its own GitHub App installed on an
 organization (repos, issues, pushes by the app's identity); in the sandbox it pushes to
 `SIMHOURS_GIT_REMOTE`. Every release commit is pushed before the release is reported.
+
+**Swapped date arguments (R5, 2026-12-15).** The gym builder wrote `dates.within_months(request_date, joined, 12)`.
+With the dates swapped the helper answered True for every request, so exactly 12 months still charged $25. The
+builder then insisted its code was right through three repairs and a full rebuild. `within_months` now raises a
+plain "arguments look swapped" error when `at` is before `start`. The failing check then shows the repair the exact
+line to fix, and the builder and repair prompts state the order (earlier date first).

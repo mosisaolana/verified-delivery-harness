@@ -205,6 +205,7 @@ interface, and the world's tool list with input schemas. Write three files:
    Dates: `import frame_dates as dates` and use ONLY dates.within_months / within_days / add_months / add_days /
    full_months_between / days_between / iso for date rules (conventions in the frame interface: "within the first
    N months" means now < add_months(start, N); "within N days" includes day N), never your own month math.
+   Argument order: the EARLIER date first, e.g. dates.within_months(joined, request_date, 12); a swapped call raises.
    The code must run on Python 3.11: inside an f-string never reuse the string's own quote character and never
    put a backslash in a {...} expression (write x = facts["k"] first, then f"{x}").
    Use Decimal for money and round half-up to cents; return money as float rounded to 2 places.
@@ -242,8 +243,8 @@ FACTS SPEC, the current rules.py and a bug report (failing check names, the rule
 decide() returned). Change ONLY the code paths of the failing rules; every other line must stay exactly as it is,
 because the checks that pass now must keep passing. Re-read the failing rules in the mold (boundaries, rounding,
 which parameter, which rules to cite, frame_dates conventions) before you edit.
-Frame conventions the fix must follow: date rules use ONLY frame_dates (dates.within_months(start, now, N) is
-False at exactly N months; dates.within_days includes day N); 0 is a value (test `is None`), and a computed amount
+Frame conventions the fix must follow: date rules use ONLY frame_dates (dates.within_months(start, now, N) takes the
+EARLIER date first and is False at exactly N months; a "`at` is before `start`" error means swapped arguments; dates.within_days includes day N); 0 is a value (test `is None`), and a computed amount
 of 0 gives the no-money outcome; facts.get("already_processed") -> duplicate no-op; facts.get("previous_decision")
 different from facts["decision"] -> contradiction (not a duplicate); numbers come from their own fact fields,
 never from free text; cite every rule that decided the action, amount or date; when a rule decides a fee or

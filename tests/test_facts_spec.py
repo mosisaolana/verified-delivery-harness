@@ -66,3 +66,14 @@ def test_repair_defs_keep_future_import_first_and_accept_fenced_code():
     assert n == 2 and _compiles(new) and new.index("__future__") < new.index("ROUND_HALF_UP")
     new, n, _ = apply_defs(src, "Fix:\n```python\ndef decide(f, c):\n    return 3\n```\n")
     assert n == 1 and "return 3" in new and _compiles(new)
+
+
+def test_within_months_swapped_arguments_raise():
+    import pytest
+    from harness.build_loop import FRAME_DIR
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("fd", FRAME_DIR / "frame_dates.py")
+    dt = importlib.util.module_from_spec(spec); spec.loader.exec_module(dt)
+    with pytest.raises(ValueError, match="swapped"):
+        dt.within_months("2025-03-01", "2024-03-01", 12)  # (request, joined): the R5 gym bug
+    assert dt.within_months("2024-03-01", "2025-03-01", 12) is False

@@ -97,7 +97,13 @@ def full_months_between(start, end) -> int:
 
 
 def within_months(start, at, n: int, inclusive: bool = False) -> bool:
-    """Is `at` within the first n months after `start`? Exactly n months later counts only if inclusive."""
+    """Is `at` within the first n months after `start`? Exactly n months later counts only if inclusive.
+    Order matters: start is the EARLIER date (joined, purchased, opened), at is the later one (request, now).
+    A call with `at` before `start` is almost always swapped arguments, so it raises instead of answering True."""
+    if d(at) < d(start):
+        raise ValueError(f"within_months(start={iso(start)}, at={iso(at)}, n={n}): `at` is before `start`. "
+                         f"The arguments look swapped: call within_months(<earlier date, e.g. joined>, "
+                         f"<later date, e.g. request>, {n}).")
     limit = add_months(start, n)
     return d(at) <= limit if inclusive else d(at) < limit
 
