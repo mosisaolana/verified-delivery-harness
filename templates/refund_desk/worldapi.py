@@ -37,6 +37,9 @@ SYNONYMS: dict[str, list[str]] = {
     "idempotency_key": ["idempotency_key", "idempotencyKey", "key"],
     "reason": ["reason", "note", "memo"],
     "approval_id": ["approval_id"],
+    "query": ["query", "q", "search", "email", "customer"],
+    "subject": ["subject", "ticket_id", "order_id"],
+    "sku": ["sku", "item_sku", "new_sku"],
 }
 
 RETRYABLE = ("503", "502", "504", "unavailable", "timeout", "timed out", "temporarily", "try again")
@@ -92,6 +95,13 @@ class WorldAPI:
     def enabled(self) -> bool:
         return bool(self.url)
 
+    @property
+    def cents(self) -> bool:
+        """True when the world's money tools take integer minor units (the live Sim Hours world does:
+        "Minor units (pence, cent)"). Read from payments_refund's schema, so a dollars world still works."""
+        amt = ((self.schemas.get("payments_refund") or {}).get("properties") or {}).get("amount") or {}
+        return amt.get("type") == "integer" or "minor unit" in str(amt.get("description", "")).lower()
+
     async def _raw(self, tool: str, args: dict[str, Any] | None, list_only: bool = False) -> Any:
         headers = {"Authorization": f"Bearer {self.token}"} if self.token else {}
         async with streamablehttp_client(self.url, headers=headers, timeout=30) as (r, w, _):
@@ -103,6 +113,11 @@ class WorldAPI:
         obj = _obj(res)
         if getattr(res, "isError", False):
             raise WorldCallError(json.dumps(obj) if not isinstance(obj, str) else obj)
+        # The live Sim Hours world wraps every answer as {"ok", "data", "error", "grade"}.
+        if isinstance(obj, dict) and "ok" in obj and ("data" in obj or "error" in obj):
+            if obj.get("ok") is False:
+                raise WorldCallError(json.dumps(obj.get("error") or obj, default=str))
+            return obj.get("data")
         return obj
 
     async def load_schemas(self) -> None:

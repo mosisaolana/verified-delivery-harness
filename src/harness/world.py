@@ -19,6 +19,15 @@ class WorldError(RuntimeError):
     pass
 
 
+def unwrap(obj: Any) -> Any:
+    """The live Sim Hours world answers {"ok", "data", "error", "grade"}: return data, raise on ok=false."""
+    if isinstance(obj, dict) and "ok" in obj and ("data" in obj or "error" in obj):
+        if obj.get("ok") is False:
+            raise WorldError(json.dumps(obj.get("error") or obj, default=str)[:500])
+        return obj.get("data")
+    return obj
+
+
 def _result_to_obj(result: Any) -> Any:
     if getattr(result, "structuredContent", None):
         sc = result.structuredContent
@@ -36,12 +45,41 @@ def _result_to_obj(result: Any) -> Any:
     return parsed[0] if len(parsed) == 1 else parsed
 
 
+# The brief names the factory tools world_brief / world_ask; the live Sim Hours world (2026-12-15) serves
+# them as view / ask_person(persona_id). Calls are translated when the world lacks the brief's name.
+ALIASES = {"world_brief": "view", "world_ask": "ask_person"}
+
+
 class World:
     def __init__(self, mcp_url: str, token: str):
         self.mcp_url = mcp_url
         self.token = token
+        self.schemas: dict[str, dict[str, Any]] | None = None
+
+    async def _schemas(self) -> dict[str, dict[str, Any]]:
+        if self.schemas is None:
+            try:
+                self.schemas = {t["name"]: t["input_schema"] or {} for t in await self.list_tools()}
+            except Exception:  # noqa: BLE001 - a world that cannot list tools still gets direct calls
+                log.exception("could not list world tools")
+                self.schemas = {}
+        return self.schemas
+
+    async def schema(self, tool: str) -> dict[str, Any]:
+        return (await self._schemas()).get(tool) or {}
 
     async def call(self, tool: str, args: dict[str, Any] | None = None) -> Any:
+        schemas = await self._schemas()
+        if schemas and tool not in schemas and ALIASES.get(tool) in schemas:
+            new = ALIASES[tool]
+            args = dict(args or {})
+            if new == "ask_person" and "person_id" in args:
+                args["persona_id"] = args.pop("person_id")
+            log.info("world has no %s; calling %s", tool, new)
+            tool = new
+        return await self._call(tool, args)
+
+    async def _call(self, tool: str, args: dict[str, Any] | None = None) -> Any:
         headers = {"Authorization": f"Bearer {self.token}"} if self.token else {}
         async with streamablehttp_client(self.mcp_url, headers=headers) as (read, write, _):
             async with ClientSession(read, write) as session:
@@ -50,7 +88,10 @@ class World:
         obj = _result_to_obj(result)
         if getattr(result, "isError", False):
             raise WorldError(f"{tool}: {obj}")
-        return obj
+        try:
+            return unwrap(obj)
+        except WorldError as e:
+            raise WorldError(f"{tool}: {e}") from None
 
     async def list_tools(self) -> list[dict[str, Any]]:
         headers = {"Authorization": f"Bearer {self.token}"} if self.token else {}

@@ -51,19 +51,27 @@ def questions_for(role: str) -> list[str]:
 
 
 def people_of(brief: Any) -> list[dict[str, str]]:
+    if isinstance(brief, dict) and isinstance(brief.get("data"), dict):
+        brief = brief["data"]
     if not isinstance(brief, dict):
         return []
-    raw = brief.get("people") or brief.get("contacts") or []
+    raw = brief.get("people") or brief.get("contacts") or brief.get("personas") or []
+    if isinstance(raw, dict):  # {"rosa": {...}} or {"rosa": "role"}
+        raw = [{"id": k, **(v if isinstance(v, dict) else {"role": str(v)})} for k, v in raw.items()]
     out = []
     for p in raw:
         if isinstance(p, dict):
-            pid = p.get("person_id") or p.get("id")
+            pid = p.get("person_id") or p.get("persona_id") or p.get("id")
             if pid:
-                out.append({"person_id": str(pid), "name": str(p.get("name", pid)), "role": str(p.get("role", ""))})
+                role = p.get("role") or p.get("title") or p.get("description") or ""
+                name = p.get("name") or p.get("display_name") or pid
+                out.append({"person_id": str(pid), "name": str(name), "role": f"{role} {name}"})
     return out
 
 
 def answer_text(a: Any) -> str:
+    if isinstance(a, dict) and isinstance(a.get("data"), (dict, str)) and "ok" in a:
+        a = a["data"]
     if isinstance(a, dict):
         return str(a.get("answer") or a.get("text") or a)
     return str(a)

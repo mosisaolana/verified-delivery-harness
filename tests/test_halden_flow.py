@@ -59,7 +59,7 @@ async def test_halden_order_to_change(servers):
 
     s = await call(wurl, "x", "test_state")
     assert any(c["tool"] == "mark_build_complete" for c in s["factory"])
-    assert sum(c["tool"] == "world_ask" for c in s["factory"]) >= 4
+    assert sum(c["tool"] == "ask_person" for c in s["factory"]) >= 4
     mold = json.loads((work / "w" / "products" / "halden-trail" / "mold.json").read_text())
     assert mold["parameters"]["approval_limit"]["value"] in ("250", "250.00")
     assert mold["parameters"]["approval_limit"]["default"] is False

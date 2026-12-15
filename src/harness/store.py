@@ -146,6 +146,14 @@ class Store:
             self._exec(f"UPDATE versions SET {cols} WHERE product_id=? AND version=?",
                        (*fields.values(), product_id, version))
 
+    def product_for_run(self, run_id: str) -> dict[str, Any] | None:
+        row = self._one("SELECT * FROM products WHERE run_id=? ORDER BY updated_at DESC", (run_id,))
+        if row:
+            return row
+        o = self._one("SELECT product_id FROM orders WHERE run_id=? AND kind='new_product' ORDER BY created_at DESC",
+                      (run_id,))
+        return {"product_id": o["product_id"]} if o else None
+
     def get_version(self, product_id: str, version: str) -> dict[str, Any] | None:
         return self._one("SELECT * FROM versions WHERE product_id=? AND version=?", (product_id, version))
 

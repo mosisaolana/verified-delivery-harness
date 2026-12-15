@@ -160,6 +160,10 @@ async def handle(item: dict, http: httpx.AsyncClient, local: str, secret: str) -
         body = req.get("body")
         raw = body.encode() if isinstance(body, str) else json.dumps(body if body is not None else {}).encode()
         base = local.rsplit("/mcp", 1)[0]
+        if "://" in path:
+            path = "/" + path.split("://", 1)[1].split("/", 1)[-1]
+        if path.rstrip("/").endswith(("health", "healthz")):
+            method, path = "GET", "/healthz"
         try:
             if method == "POST" and path.rstrip("/").endswith("/mcp"):
                 r = await post_local(http, base + "/mcp", secret, raw, None)
@@ -175,10 +179,16 @@ async def handle(item: dict, http: httpx.AsyncClient, local: str, secret: str) -
     if kind == "webhook":
         rec = ROOT / ".work" / "relay_webhooks.jsonl"
         rec.parent.mkdir(parents=True, exist_ok=True)
+        msg = {"run_id": item.get("run_id"), "type": item.get("type"), "webhook_id": item.get("webhook_id") or mid,
+               "body": item.get("body")}
         with rec.open("a", encoding="utf-8") as f:
-            f.write(json.dumps({"ts": time.time(), "message_id": mid, "run_id": item.get("run_id"),
-                                "type": item.get("type"), "webhook_id": item.get("webhook_id"),
-                                "body": item.get("body")}, default=str) + "\n")
+            f.write(json.dumps({"ts": time.time(), "message_id": mid, **msg}, default=str) + "\n")
+        base = local.rsplit("/mcp", 1)[0]
+        try:  # the front door passes it to the product's live version (approval.decided etc.)
+            r = await post_local(http, base + "/inbound", secret, json.dumps(msg, default=str).encode(), None)
+            log(f"   webhook {msg['type']} -> app: {r.text[:200]}")
+        except httpx.HTTPError as e:
+            return None, {"code": "harness_unreachable", "message": repr(e)[:500]}
         return {}, None
     return None, {"code": "unknown_kind", "message": f"kind {kind!r} is not handled by this harness"}
 

@@ -96,29 +96,70 @@ def ticket_id_of(payload: dict) -> str | None:
     return _get(payload, "ticket_id") or _get(t, "ticket_id", "id") or _get(payload, "id")
 
 
+ORDER_META: dict[str, dict[str, Any]] = {}  # order_id -> {customer, skus {line: sku}, remaining {line: Decimal}}
+
+
+def _m(x: Any) -> Decimal:
+    """World money -> dollars. The live world speaks integer cents (see WorldAPI.cents)."""
+    return P.money(Decimal(str(x or 0)) / 100) if world.cents else P.money(x)
+
+
+def to_world(amount: Any) -> Any:
+    """Dollars -> what the world's money tools take (integer cents in the live world)."""
+    return int((Decimal(str(amount)) * 100).quantize(Decimal("1"))) if world.cents else float(amount)
+
+
 def normalize_order(raw: Any) -> tuple[P.Order, list[dict]] | None:
     if not isinstance(raw, dict):
         return None
     o = raw.get("order") if isinstance(raw.get("order"), dict) else raw
     lines_raw = _get(o, "lines", "items", "line_items", default=[]) or []
     lines, plain = [], []
+    shipping = _get(o, "shipping_fee", "shipping", default=None)
+    ship_line = None
+    skus: dict[str, str] = {}
     for i, l in enumerate(lines_raw):
         lid = str(_get(l, "line_id", "id", "sku", default=f"line-{i + 1}"))
-        parts = [P.KitPart(str(_get(p, "name", "part", "sku")), P.money(_get(p, "list_price", "price", default=0)))
-                 for p in (_get(l, "kit_parts", "parts", "components", default=[]) or []) if isinstance(p, dict)]
-        line = P.Line(lid, str(_get(l, "name", "title", "description", "sku", default=lid)),
-                      P.money(_get(l, "price_paid", "paid", "price", "amount", default=0)),
-                      bool(_get(l, "final_sale", "is_final_sale", default=False)),
-                      P.money(_get(l, "amount_refunded", "already_refunded", "refunded", default=0)), parts)
+        if lid.upper() == "SHIP":  # the live world lists the shipping fee as line SHIP
+            shipping = _get(l, "remaining", "paid", "price_paid", "price", "amount", default=0)
+            ship_line = lid
+            continue
+        parts = [P.KitPart(str(_get(p, "name", "part", "sku")), _m(_get(p, "list_price", "price", default=0)))
+                 for p in (_get(l, "kit_parts", "parts", "kit", "components", default=[]) or []) if isinstance(p, dict)]
+        paid = _m(_get(l, "price_paid", "paid", "price", "amount", default=0))
+        if _get(l, "remaining") is not None:
+            done = P.money(paid - _m(l["remaining"]))
+        else:
+            done = P.money(_m(_get(l, "amount_refunded", "already_refunded", "refunded", default=0)) +
+                           _m(_get(l, "credited", default=0)))
+        line = P.Line(lid, str(_get(l, "name", "title", "description", "sku", default=lid)), paid,
+                      bool(_get(l, "final_sale", "is_final_sale", default=False)), done, parts)
         lines.append(line)
+        if _get(l, "sku"):
+            skus[lid] = str(l["sku"])
         plain.append({"line_id": lid, "name": line.name,
                       "kit_parts": [{"name": p.name} for p in parts]})
     order = P.Order(str(_get(o, "order_id", "id", "order_number")), _get(o, "customer_email", "email"),
                     bool(_get(o, "gift", "is_gift", default=False)),
                     P.to_date(_get(o, "delivered_on", "delivery_date", "delivered_at", "delivered")),
-                    P.money(_get(o, "shipping_fee", "shipping", default=0)),
+                    _m(shipping or 0),
                     bool(_get(o, "open_dispute", "dispute_open", "has_open_dispute", default=False)), lines)
+    ORDER_META[order.order_id] = {"customer": _get(o, "customer", "customer_id", "customer_email", "email"),
+                                  "skus": skus, "remaining": {l.line_id: l.remaining for l in lines},
+                                  "ship_line": ship_line}
     return order, plain
+
+
+def customer_of(order: P.Order | None, ticket: dict | None = None) -> str | None:
+    meta = ORDER_META.get(order.order_id, {}) if order else {}
+    return meta.get("customer") or _get(ticket or {}, "customer", "customer_id") or (order.email if order else None)
+
+
+def lines_of(key: str) -> list[str]:
+    """The order lines a decision covers, from its key "<order>:<line>/<part>,...". """
+    tail = key.split(":", 1)[1] if ":" in key else ""
+    out = [i.split("/")[0] for i in tail.split(",") if i and i.split("/")[0] != "all"]
+    return list(dict.fromkeys(out))
 
 
 async def find_order(ticket: dict, text: str) -> tuple[P.Order, list[dict]] | None:
@@ -131,8 +172,9 @@ async def find_order(ticket: dict, text: str) -> tuple[P.Order, list[dict]] | No
                 return got
         except WorldCallError:
             pass
-    if email:
-        found = await world.call("payments_find_orders", email=email, customer=email)
+    who = email or _get(ticket, "customer", "customer_id")
+    if who:
+        found = await world.call("payments_find_orders", query=who)
         orders = found.get("orders", found) if isinstance(found, dict) else found
         if isinstance(orders, list) and orders:
             # Several orders: prefer one whose item names appear in the ticket, else the most recent.
@@ -160,6 +202,9 @@ async def on_ticket(payload: dict, virtual_now: str | None) -> dict:
             fetched = await world.call("helpdesk_get_ticket", ticket_id=tid)
             if isinstance(fetched, dict):
                 ticket = {**ticket, **(fetched.get("ticket") or fetched)}
+            merged = _get(ticket, "merged_into")
+            if merged:  # a merged ticket takes no reply: the ticket it was merged into carries the case
+                return {"status": "handled", "summary": f"ticket merged into {merged}; nothing to do here"}
         except WorldCallError:
             log.warning("helpdesk_get_ticket failed for %s; using payload", tid)
         text = "\n".join(str(_get(ticket, k, default="")) for k in ("subject", "body", "text", "message", "description"))
@@ -175,8 +220,9 @@ async def on_ticket(payload: dict, virtual_now: str | None) -> dict:
             pass  # an order number was given; R9 accepts either an order number or a matching email
         returns = 0
         email = (order.email if order else None) or _get(ticket, "customer_email", "email")
-        if order and email:
-            r = await world.call("helpdesk_customer_returns", customer=email, email=email, days=90)
+        cust = customer_of(order, ticket)
+        if order and cust:
+            r = await world.call("helpdesk_customer_returns", customer=cust, days=90)
             returns = _count(r)
         facts = P.Facts(tid, opened_at, [P.ReturnItem(i["line_id"], i.get("part")) for i in read["items"]],
                         wants=read["wants"], condition=read["condition"], missing_parts=read["missing_parts"],
@@ -205,7 +251,7 @@ async def on_ticket(payload: dict, virtual_now: str | None) -> dict:
                     "summary": (t or {}).get("summary") or "already decided"}
 
         state.put_decision(key, tid, order.order_id if order else None, plan.to_dict(), read, "deciding", period)
-        return await execute(plan, order, tid, key, email, read)
+        return await execute(plan, order, tid, key, cust, read)
 
 
 def _count(r: Any) -> int:
@@ -260,7 +306,9 @@ async def execute(plan: P.Plan, order: P.Order | None, tid: str, key: str, email
 
     if o == "exchange":
         for lid in plan.exchange_lines:
-            await world.call("payments_exchange", order_id=oid, line_id=lid, idempotency_key=f"exchange:{oid}:{lid}")
+            sku = ORDER_META.get(oid, {}).get("skus", {}).get(lid)
+            await world.call("payments_exchange", order_id=oid, line_id=lid, sku=sku,
+                             idempotency_key=f"exchange:{oid}:{lid}")
         await label(oid, plan, key)
         await reply(tid, key, "We've set up your exchange and sent a return label.", plan.rules)
         return await finish(tid, key, plan, "solved", f"exchange ({', '.join(plan.rules)})", "handled")
@@ -283,7 +331,7 @@ async def execute(plan: P.Plan, order: P.Order | None, tid: str, key: str, email
     # refund / credit
     if plan.needs_approval and not after_approval:
         r = await world.call("teamchat_request_approval", channel=CONFIG["approval_channel"],
-                             amount=float(plan.approval_amount), ticket_id=tid, order_id=oid,
+                             amount=to_world(plan.approval_amount), subject=tid,
                              summary=f"Ticket {tid}, order {oid}: {o} ${plan.approval_amount} "
                                      f"under {', '.join(plan.rules)}. {plan.reason}".strip(),
                              idempotency_key=f"approval:{key}")
@@ -296,14 +344,32 @@ async def execute(plan: P.Plan, order: P.Order | None, tid: str, key: str, email
         state.set_ticket(tid, key, o, "awaiting_approval", summary)
         return {"status": "deferred", "summary": summary}
 
+    meta = ORDER_META.get(oid or "", {})
     for lid, amt in plan.refunds:
-        if amt > 0:
-            # Key from the decision (order + lines + parts), never from the request id.
-            await world.call("payments_refund", order_id=oid, line_id=lid, amount=float(amt),
-                             idempotency_key=f"refund:{key}:{lid}")
+        parts = [(lid, amt)]
+        room = meta.get("remaining", {}).get(lid)
+        if meta.get("ship_line") and room is not None and amt > room:
+            # The plan adds the original shipping to the first line (R5); the live world refunds it on line SHIP.
+            parts = [(lid, room), (meta["ship_line"], P.money(amt - room))]
+        for plid, pamt in parts:
+            if pamt > 0:
+                # Key from the decision (order + lines + parts), never from the request id.
+                await world.call("payments_refund", order_id=oid, line_id=plid, amount=to_world(pamt),
+                                 reason=f"Ticket {tid}: {o} under {', '.join(plan.rules)}",
+                                 idempotency_key=f"refund:{key}:{plid}")
     if plan.credit > 0:
-        await world.call("payments_credit", order_id=oid, customer=email, email=email, amount=float(plan.credit),
-                         idempotency_key=f"credit:{key}")
+        # Credit is given per order line: spread it over the decision's lines, each up to what remains on it.
+        left, meta = plan.credit, ORDER_META.get(oid or "", {})
+        lids = lines_of(key) or [l.line_id for l in (order.lines if order else [])][:1]
+        for i, lid in enumerate(lids):
+            room = meta.get("remaining", {}).get(lid, left)
+            part = left if i == len(lids) - 1 else min(left, room)
+            if part <= 0:
+                continue
+            await world.call("payments_credit", order_id=oid, line_id=lid, customer=email, amount=to_world(part),
+                             reason=f"Ticket {tid}: store credit under {', '.join(plan.rules)}",
+                             idempotency_key=f"credit:{key}" + (f":{lid}" if len(lids) > 1 else ""))
+            left -= part
     await label(oid, plan, key)
     what = f"a refund of ${plan.total} to your original payment method" if o == "refund" \
         else f"store credit of ${plan.credit}"
@@ -318,7 +384,10 @@ def _out_of_stock(r: Any) -> bool:
 
 async def label(oid: str | None, plan: P.Plan, key: str) -> None:
     if oid and plan.free_label is not None:
-        await world.call("payments_label", order_id=oid, free=bool(plan.free_label), idempotency_key=f"label:{key}")
+        lids = lines_of(key) or [None]
+        for lid in lids:  # the live world labels one order line at a time
+            await world.call("payments_label", order_id=oid, line_id=lid, free=bool(plan.free_label),
+                             idempotency_key=f"label:{key}" + (f":{lid}" if len(lids) > 1 else ""))
 
 
 async def note(tid: str, body: str) -> None:
@@ -341,7 +410,7 @@ async def finish(tid: str, key: str, plan: P.Plan, status: str, summary: str, re
 
 # ------------------------------------------------------------------ approvals
 async def on_approval(payload: dict, virtual_now: str | None) -> dict:
-    event_id = str(_get(payload, "event_id", "id", default=""))
+    event_id = str(_get(payload, "event_id", "webhook_id", "id", default=""))
     aid = str(_get(payload, "approval_id", "approval", default=""))
     if event_id:
         seen = state.seen_event(event_id)
@@ -368,8 +437,7 @@ async def on_approval(payload: dict, virtual_now: str | None) -> dict:
             if d["order_id"]:
                 got = normalize_order(await world.call("payments_get_order", order_id=d["order_id"]))
                 order = got[0] if got else None
-            email = order.email if order else None
-            res = await execute(plan, order, tid, appr["decision_key"], email, {}, after_approval=True)
+            res = await execute(plan, order, tid, appr["decision_key"], customer_of(order), {}, after_approval=True)
         else:
             await note(tid, f"Approval {aid} was rejected; handing to a person.")
             await reply(tid, appr["decision_key"], "We've reviewed your return and a member of our team will "

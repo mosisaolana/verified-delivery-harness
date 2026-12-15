@@ -59,6 +59,16 @@ def git(repo: Path, *args: str) -> str:
                           capture_output=True, text=True).stdout.strip()
 
 
+def app_endpoints(world_info: dict[str, Any]) -> dict[str, Any]:
+    """Where Sim Hours sends the app's webhooks and probes its health (release.webhook_url / endpoints.health).
+    The run's world gives inbound_url: over Relay, what reaches it comes to scripts/relay.py as webhook / probe
+    items, which pass them to the front door (/inbound, /healthz)."""
+    base = str(world_info.get("inbound_url") or "").rstrip("/")
+    if not base.startswith("https://"):
+        return {}
+    return {"webhook_url": base, "endpoints": {"health": base + "/health"}}
+
+
 def choose_template(client: str, request_text: str, brief: Any) -> tuple[str, str | None]:
     """(template dir name, check suite). Refund/returns desks get the refund_desk template."""
     text = f"{client} {request_text} {json.dumps(brief) if not isinstance(brief, str) else brief}".lower()
@@ -233,10 +243,12 @@ class OrderPipeline:
                      f"were refused by the gate (tag refused-{version}, gate/{pid}.jsonl); issue {issue}")
 
         release = {"product_id": pid, "version": version, "repo_url": self.publisher.repo_url(pid),
-                   "commit_sha": commit, "notes": notes}
+                   "commit_sha": commit, "notes": notes[:1800], **app_endpoints(world_info)}
         await asyncio.to_thread(self.publisher.close_issue, pid, issue, f"Released as {version} ({commit}) in run {run_id}.")
         if world:
-            await world.call("mark_build_complete", {"order_id": oid, "release": release})
+            sent = {k: v for k, v in release.items()
+                    if v is not None and not (k == "repo_url" and not str(v).startswith("https://"))}
+            await world.call("mark_build_complete", {"order_id": oid, "release": sent})
         self.records.release({**release, "run_id": run_id, "order_id": oid, "kind": "new_product"})
         self.store.update_order(oid, state="live", stage="live", note=f"{version} live", release=release)
 

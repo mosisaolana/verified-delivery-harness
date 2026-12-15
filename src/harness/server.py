@@ -98,11 +98,37 @@ class SimHoursAuth:
             return await _json(send, 401, {"error": "unauthorized",
                                            "reason": "HARNESS_SECRET not set; only describe is served"})
 
+        if scope["path"].startswith("/inbound"):
+            return await self._inbound(body, send)
+
         tool = _retry_safe_tool(body)
         wid = headers.get("webhook-id")
         if wid and tool and self.store is not None:
             return await self._once(wid, tool, body, scope, receive, send)
         return await self._pass(body, scope, receive, send)
+
+    async def _inbound(self, body: bytes, send):
+        """A world webhook for a run's app (approval.decided, refund.settled, ...). Over Relay it arrives as an
+        inbox item of kind webhook; scripts/relay.py posts {run_id, type, webhook_id, body} here (signed like
+        any call). It is passed to the product's live version as a delivery, so the app's own idempotency
+        (event ids) and the traffic channel's (request id = wh:<webhook_id>) both apply."""
+        try:
+            msg = json.loads(body or b"{}")
+        except ValueError:
+            return await _json(send, 400, {"error": "bad json"})
+        traffic = self.state["traffic"] if hasattr(self, "state") else None
+        store = self.store
+        prod = store.product_for_run(str(msg.get("run_id") or "")) if store else None
+        if not prod or traffic is None:
+            log.warning("webhook %s for run %s: no product yet", msg.get("type"), msg.get("run_id"))
+            return await _json(send, 200, {"status": "ignored", "summary": "no product for this run"})
+        payload = msg.get("body") if isinstance(msg.get("body"), dict) else {"value": msg.get("body")}
+        payload = {**payload, "event_id": payload.get("event_id") or msg.get("webhook_id")}
+        args = {"product_id": prod["product_id"], "request_id": f"wh:{msg.get('webhook_id')}",
+                "kind": str(msg.get("type") or "webhook"), "virtual_now": payload.get("virtual_now"),
+                "payload": payload}
+        res = await traffic.deliver(args, run_id=msg.get("run_id"))
+        return await _json(send, 200, res)
 
     async def _once(self, wid: str, tool: str, body: bytes, scope, receive, send):
         """A retry of deliver / submit_order re-sends the same webhook-id with a new timestamp and signature.
