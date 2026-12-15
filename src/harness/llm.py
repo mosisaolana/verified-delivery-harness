@@ -29,6 +29,9 @@ class Usage:
     tokens_out: int = 0
     seconds: float = 0.0
     cost_usd: float | None = None
+    calls: int = 0
+    retries: int = 0
+    finish: str = ""
 
     def add(self, other: "Usage") -> None:
         self.tokens_in += other.tokens_in
@@ -36,6 +39,9 @@ class Usage:
         self.seconds += other.seconds
         if other.cost_usd is not None:
             self.cost_usd = (self.cost_usd or 0.0) + other.cost_usd
+        self.calls += other.calls
+        self.retries += other.retries
+        self.finish = ",".join(x for x in (self.finish, other.finish) if x)
 
 
 def prices() -> dict[str, Any]:
@@ -103,7 +109,8 @@ class LLM:
             raise RuntimeError(f"model call failed: {last}")
         u = data.get("usage") or {}
         usage = Usage(model=model, tokens_in=int(u.get("prompt_tokens", 0)), tokens_out=int(u.get("completion_tokens", 0)),
-                      seconds=time.time() - t0)
+                      seconds=time.time() - t0, calls=1, retries=attempt,
+                      finish=str(data["choices"][0].get("finish_reason") or ""))
         p = prices().get(model)
         if p:
             usage.cost_usd = usage.tokens_in / 1e6 * p["input_per_mtok"] + usage.tokens_out / 1e6 * p["output_per_mtok"]

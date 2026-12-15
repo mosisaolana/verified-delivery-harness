@@ -256,7 +256,7 @@ Each function replaces the one with the same name (a new name is added at the en
 if you need new ones. To change config.json (a parameter value), send its whole file as
 === FILE: config.json === ... === END ==="""
 
-DEFS_BLOCK = re.compile(r"=== DEFS: rules\.py ===\n(.*?)\n=== END ===", re.S)
+DEFS_BLOCK = re.compile(r"=== DEFS: rules\.py ===\n(.*?)(?:\n=== END ===|\Z)", re.S)
 
 
 def apply_defs(src: str, text: str) -> tuple[str, int, list[str]]:
@@ -359,7 +359,9 @@ class BuildLoop:
         self.records.stage(product_id=ctx["pid"], order_id=ctx["oid"], run_id=ctx["run_id"], stage=stage,
                            harness=f"build_loop:{role}", model=usage.model, started=started, outcome=outcome,
                            tokens_in=usage.tokens_in, tokens_out=usage.tokens_out, cost_usd=usage.cost_usd or 0.0,
-                           commit=commit, notes=notes + ("" if usage.cost_usd is not None else " (no price for model)"))
+                           commit=commit, notes=notes + ("" if usage.cost_usd is not None else " (no price for model)") +
+                           f" [model calls {usage.calls}, {usage.seconds:.0f}s, out {usage.tokens_out} tok, "
+                           f"retries {usage.retries}, finish {usage.finish or '-'}]")
 
     async def followups(self, ctx: dict, brief: Any, qa: list[dict], limit: int) -> list[dict]:
         import time
@@ -646,7 +648,7 @@ class BuildLoop:
                      notes=f"{applied} edits applied, {len(failed)} did not match; "
                            f"rules.py {len(cur.splitlines())} -> {len(new.splitlines())} lines" +
                            (f"; unmatched: {failed[0][:120]!r}" if failed else "") +
-                           ("" if ok else f"; answer started: {text[:200]!r}"))
+                           ("" if ok else f"; answer started: {text[:300]!r}; ended: {text[-200:]!r}"))
         return applied if ok else 0
 
     def smoke_samples(self, mold: dict) -> list[dict]:
