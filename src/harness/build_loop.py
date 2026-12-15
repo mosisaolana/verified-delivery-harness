@@ -36,9 +36,12 @@ numbers, limits, deadlines, exceptions, who approves what, what goes to a person
 scheduled work, reply style. Reply with JSON: {"questions": [{"person_id": "...", "question": "..."}]}, at most
 %d questions, each to the person whose role best fits, each asking for one concrete thing."""
 
-ANALYST_MOLD = """You are the analyst. Write the MOLD for the app as one JSON object. The mold is the source the app is
+ANALYST_MOLD = """You are the analyst. Write PART %s of the MOLD for the app as one JSON object. The mold is the source the app is
 built from and the checks are written from. Use only what the brief and the people said; where nobody said, choose a
 safe default and mark it. Keys:
+Be concise: every text under 200 characters. Write ONLY the keys listed for your part.
+PART 1 keys: summary, delivery_kinds, rules, parameters, decisions, open_questions, services.
+PART 2 keys (you are given part 1): facts_schema, decision_schema, examples, flow.
 "summary": one paragraph of what the app does.
 "delivery_kinds": [{"kind": "...", "meaning": "...", "payload_fields": ["..."]}] - include customer messages, approval
   or other events, and scheduled jobs (schedule.<name>) the people mentioned.
@@ -52,7 +55,8 @@ safe default and mark it. Keys:
   read from text appears here as labelled fields with fixed allowed values.
 "decision_schema": {"action": "one of [...]", "amount": "number or null", "rules": "list of rule ids applied",
   "needs_approval": "bool", "status": "...", "reason": "string", ...any other output fields}.
-"examples": [{"facts": {...}, "decision": {...}, "source": "who said it or 'derived from R?'"}] - at least one per rule.
+"examples": [{"facts": {...}, "decision": {...}, "source": "who said it or 'derived from R?'"}] - one per rule,
+  at most 12 in total.
 "flow": {"<kind>": ["step 1 ...", "..."]} - which world tools to call, in order, for each delivery kind, including
   idempotency keys built from business ids, approvals, retries, and what to do on duplicate events.
 "services": ["tool names the app uses"].
@@ -65,8 +69,9 @@ ANALYST_CHANGE = """You are the analyst. The client sent a CHANGE ORDER for a li
 describes the app after the change. Requests that arrive after the change's time (given) follow the new rules;
 requests opened before it keep the old ones: express this with a parameter or rule that compares the request's own
 opening time to "change_effective_from" (add that parameter with the given time). Change only what the order says;
-mark each changed rule/parameter with "changed_by": "<order id>". Add examples for the new rules. Reply with the
-whole updated mold JSON only."""
+mark each changed rule/parameter with "changed_by": "<order id>". Be concise (texts under 200 characters).
+Reply with JSON holding ONLY these keys: "rules" (the full updated rules list), "parameters" (the full updated
+parameters), "new_examples" (examples for changed rules, at most 6), "decisions_added" (list)."""
 
 EXAMINER = """You are an independent examiner. You did not write the app and will never see its code. From the MOLD
 below, write pytest checks for the function rules.decide(facts: dict, config: dict) -> dict whose interface is the
@@ -120,11 +125,11 @@ class BuildLoop:
         t0 = time.time()
         user = f"BRIEF:\n{json.dumps(brief)[:6000]}\n\nANSWERS SO FAR:\n" + \
                "\n".join(f"[{e['n']}] {e['person_id']} ({e['role']}): Q: {e['question']}\nA: {e['answer']}" for e in qa)
-        text, usage = await self.llm.chat("analyst", ANALYST_FOLLOWUP % limit, user, json_mode=True)
         try:
-            qs = parse_json(text).get("questions", [])[:limit]
-        except (ValueError, AttributeError):
-            qs = []
+            got, usage = await self.llm.chat_json("analyst", ANALYST_FOLLOWUP % limit, user)
+            qs = (got.get("questions", []) if isinstance(got, dict) else [])[:limit]
+        except RuntimeError:
+            qs, usage = [], Usage(model=self.llm.model_for("analyst"))
         self._ledger(ctx, "analyse", "analyst", usage, t0, "ok", notes=f"{len(qs)} follow-up questions")
         return [q for q in qs if isinstance(q, dict) and q.get("person_id") and q.get("question")]
 
@@ -134,8 +139,11 @@ class BuildLoop:
         user = (f"CLIENT REQUEST:\n{request_text}\n\nBRIEF:\n{json.dumps(brief)[:8000]}\n\nQUESTIONS AND ANSWERS:\n" +
                 "\n".join(f"[{e['n']}] {e['person_id']} ({e['role']}): Q: {e['question']}\nA: {e['answer']}" for e in qa) +
                 "\n\nWORLD TOOLS:\n" + json.dumps([{"name": t["name"], "description": t.get("description")} for t in tools])[:6000])
-        text, usage = await self.llm.chat("analyst", ANALYST_MOLD, user, json_mode=True, max_tokens=8000)
-        mold = parse_json(text)
+        part1, usage = await self.llm.chat_json("analyst", ANALYST_MOLD % "1", user)
+        part2, u2 = await self.llm.chat_json("analyst", ANALYST_MOLD % "2",
+                                             user + "\n\nPART 1 (already written):\n" + json.dumps(part1))
+        usage.add(u2)
+        mold = {**part1, **{k: v for k, v in part2.items() if k in ("facts_schema", "decision_schema", "examples", "flow")}}
         mold.setdefault("rules", [])
         self._ledger(ctx, "analyse", "analyst", usage, t0, "ok",
                      notes=f"mold: {len(mold['rules'])} rules, {sum(1 for r in mold['rules'] if r.get('default'))} defaults")
@@ -146,9 +154,14 @@ class BuildLoop:
         t0 = time.time()
         user = (f"CHANGE ORDER {ctx['oid']} at {effective_from}:\n{change_text}\n\nCURRENT MOLD:\n"
                 + json.dumps(mold, indent=1))
-        text, usage = await self.llm.chat("analyst", ANALYST_CHANGE, user, json_mode=True, max_tokens=10000)
-        new = parse_json(text)
-        new.setdefault("rules", mold.get("rules", []))
+        got, usage = await self.llm.chat_json("analyst", ANALYST_CHANGE, user)
+        new = dict(mold)
+        if isinstance(got.get("rules"), list) and got["rules"]:
+            new["rules"] = got["rules"]
+        if isinstance(got.get("parameters"), dict) and got["parameters"]:
+            new["parameters"] = got["parameters"]
+        new["examples"] = list(mold.get("examples") or []) + list(got.get("new_examples") or [])
+        new["decisions"] = list(mold.get("decisions") or []) + list(got.get("decisions_added") or [])
         params = new.setdefault("parameters", {})
         params.setdefault("change_effective_from", {"value": effective_from, "default": False,
                                                     "source": {"change_order": ctx["oid"]}})
@@ -161,7 +174,7 @@ class BuildLoop:
         t0 = time.time()
         visible = {k: mold.get(k) for k in ("summary", "rules", "parameters", "facts_schema", "decision_schema",
                                             "examples")}
-        text, usage = await self.llm.chat("examiner", EXAMINER, "MOLD:\n" + json.dumps(visible, indent=1), max_tokens=8000)
+        text, usage = await self.llm.chat("examiner", EXAMINER, "MOLD:\n" + json.dumps(visible, indent=1))
         code = text.strip()
         if code.startswith("```"):
             code = code.split("\n", 1)[1].rsplit("```", 1)[0]
@@ -191,8 +204,15 @@ class BuildLoop:
             for f in ("rules.py", "handler.py", "config.json"):
                 if (repo / f).exists():
                     user += f"\n\nCURRENT {f}:\n" + (repo / f).read_text()[:12000]
-        text, usage = await self.llm.chat("builder", BUILDER % frame, user, max_tokens=12000)
+        # Two calls so each answer fits an 8K-token output limit: rules.py first, then handler.py + config.json.
+        text, usage = await self.llm.chat("builder", BUILDER % frame, user + "\n\nTHIS ANSWER: write ONLY rules.py.")
         files = parse_files(text)
+        rules_src = files.get("rules.py") or ((repo / "rules.py").read_text() if (repo / "rules.py").exists() else "")
+        text2, u2 = await self.llm.chat("builder", BUILDER % frame, user + "\n\nrules.py (already written):\n" +
+                                        rules_src[:12000] + "\n\nTHIS ANSWER: write ONLY handler.py and config.json.")
+        usage.add(u2)
+        for k, v in parse_files(text2).items():
+            files.setdefault(k, v) if k == "rules.py" else files.__setitem__(k, v)
         written = []
         for name in ("rules.py", "handler.py", "config.json"):
             if name in files:

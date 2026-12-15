@@ -55,7 +55,9 @@ class LLM:
         return os.environ.get(f"HARNESS_MODEL_{role.upper()}") or self.cfg["LLM_MODEL"] or "deepseek-chat"
 
     async def chat(self, role: str, system: str, user: str, json_mode: bool = False,
-                   max_tokens: int = 8000) -> tuple[str, Usage]:
+                   max_tokens: int | None = None) -> tuple[str, Usage]:
+        # deepseek-chat stops at 8K output tokens; asking for more is an API error.
+        max_tokens = min(max_tokens or 8000, int(os.environ.get("HARNESS_MAX_OUTPUT_TOKENS", "8000")))
         model = self.model_for(role)
         fake = os.environ.get("HARNESS_FAKE_LLM")
         if fake:  # tests: canned answers per role, from a directory
@@ -89,7 +91,26 @@ class LLM:
         p = prices().get(model)
         if p:
             usage.cost_usd = usage.tokens_in / 1e6 * p["input_per_mtok"] + usage.tokens_out / 1e6 * p["output_per_mtok"]
+        self.last_finish = data["choices"][0].get("finish_reason")
         return data["choices"][0]["message"]["content"] or "", usage
+
+    async def chat_json(self, role: str, system: str, user: str, attempts: int = 3) -> tuple[Any, Usage]:
+        """JSON-mode call that survives cut-off or invalid output: retries, asking for a shorter answer."""
+        total = Usage(model=self.model_for(role))
+        note = ""
+        last_err: Exception | None = None
+        for _ in range(attempts):
+            text, u = await self.chat(role, system, user + note, json_mode=True)
+            total.add(u)
+            try:
+                return parse_json(text), total
+            except ValueError as e:  # json.JSONDecodeError is a ValueError
+                last_err = e
+                cut = getattr(self, "last_finish", None) == "length"
+                note = ("\n\nYOUR PREVIOUS ANSWER WAS " + ("CUT OFF (too long)" if cut else f"NOT VALID JSON ({e})") +
+                        ". Answer again with valid JSON only, much more concisely: short texts (under 150 characters), "
+                        "no repetition, fewer examples.")
+        raise RuntimeError(f"{role}: no valid JSON after {attempts} attempts: {last_err}")
 
 
 async def _sleep(s: float) -> None:

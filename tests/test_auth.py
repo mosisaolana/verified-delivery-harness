@@ -89,3 +89,19 @@ def test_rmtree_force_removes_read_only_git_objects(tmp_path):
             os.chmod(p, stat.S_IREAD)
     rmtree_force(repo)
     assert not repo.exists()
+
+
+async def test_chat_json_retries_cut_off_output():
+    from harness.llm import LLM, Usage
+    llm = LLM(None)
+    answers = iter(['{"rules": [{"id": "R1", "text": "unterminated', '{"rules": []}'])
+    prompts = []
+
+    async def fake_chat(role, system, user, json_mode=False, max_tokens=None):
+        prompts.append(user)
+        llm.last_finish = "length"
+        return next(answers), Usage(model="m", tokens_in=10, tokens_out=5)
+    llm.chat = fake_chat
+    obj, usage = await llm.chat_json("analyst", "sys", "user")
+    assert obj == {"rules": []} and usage.tokens_in == 20
+    assert "CUT OFF" in prompts[1]
