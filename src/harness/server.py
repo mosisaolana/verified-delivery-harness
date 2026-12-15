@@ -251,7 +251,8 @@ def load_dotenv(path: Path = ROOT / ".env") -> dict[str, str]:
 
     Tolerates a Notepad BOM, CRLF, quotes and `export`. When a key appears twice, the LAST non-empty value wins
     (as in python-dotenv) and a warning names the key, so the harness and scripts/relay.py always agree.
-    A variable already set (non-empty) in the shell wins over the file."""
+    A variable already in the environment wins over the file, even when it is set to empty: rehearsals blank
+    HARNESS_GH_* that way so they never publish to GitHub."""
     found: dict[str, str] = {}
     if not path.exists():
         return found
@@ -271,7 +272,7 @@ def load_dotenv(path: Path = ROOT / ".env") -> dict[str, str]:
             print(f"warning: {k} appears {n} times in {path}; using the last value. Delete the others.",
                   file=sys.stderr, flush=True)
     for k, v in found.items():
-        if not os.environ.get(k):
+        if k not in os.environ:
             os.environ[k] = v
     return found
 

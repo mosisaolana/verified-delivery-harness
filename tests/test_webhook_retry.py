@@ -75,3 +75,15 @@ def test_contract_output_shapes_have_no_nulls_and_same_order_same_answer(tmp_pat
             res = _call(c, 3, name, targs, f"msg_{name}_{len(targs)}", now).json()["result"]
             out = res.get("structuredContent") or json.loads(res["content"][0]["text"])
             assert all(v is not None for v in out.values()), (name, out)
+
+
+def test_dotenv_keeps_blanked_variables_blank(tmp_path, monkeypatch):
+    """Rehearsals set HARNESS_GH_APP_ID="" so they never publish; .env must not fill it back in."""
+    from harness.server import load_dotenv
+    env = tmp_path / ".env"
+    env.write_text("HARNESS_GH_APP_ID=123\nHARNESS_SECRET=\nHARNESS_SECRET=whsec_x\n", encoding="utf-8")
+    monkeypatch.setenv("HARNESS_GH_APP_ID", "")
+    monkeypatch.delenv("HARNESS_SECRET", raising=False)
+    load_dotenv(env)
+    import os
+    assert os.environ["HARNESS_GH_APP_ID"] == "" and os.environ["HARNESS_SECRET"] == "whsec_x"
