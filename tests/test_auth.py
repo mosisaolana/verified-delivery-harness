@@ -71,3 +71,21 @@ def test_safe_extract_without_filter_support(tmp_path, monkeypatch):
     import pytest
     with tarfile.open(fileobj=evil) as tf, pytest.raises(RuntimeError):
         _safe_extract(tf, tmp_path / "x")
+
+
+def test_rmtree_force_removes_read_only_git_objects(tmp_path):
+    import os
+    import stat
+    import subprocess
+
+    from harness.fsutil import rmtree_force
+    repo = tmp_path / "r"
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    (repo / "a.txt").write_text("x")
+    subprocess.run(["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@t", "add", "-A"], check=True)
+    subprocess.run(["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "m"], check=True)
+    for p in (repo / ".git" / "objects").rglob("*"):
+        if p.is_file():
+            os.chmod(p, stat.S_IREAD)
+    rmtree_force(repo)
+    assert not repo.exists()

@@ -31,6 +31,7 @@ from . import discovery, modelcfg
 from .build_loop import BuildLoop, mutation_run
 from .llm import LLM
 from .deploy import Deployer
+from .fsutil import rmtree_force
 from .gate import run_gate
 from .publish import Publisher
 from .records import Records
@@ -298,8 +299,7 @@ class OrderPipeline:
         suite = await loop.examine(ctx, mold)
 
         await asyncio.to_thread(self.publisher.ensure_repo, pid, f"{o.get('client_name') or pid}: built by the harness")
-        if repo.exists():
-            shutil.rmtree(repo)
+        rmtree_force(repo)
         shutil.copytree(TEMPLATES / "rule_app", repo, ignore=shutil.ignore_patterns("__pycache__", "*.db*"))
         (repo / "mold.json").write_text(json.dumps(mold, indent=2) + "\n", encoding="utf-8")
         (repo / "REQUEST.md").write_text(f"# {o.get('client_name') or pid}\n\nOrder {oid} (run {run_id})\n\n"
@@ -395,8 +395,7 @@ class OrderPipeline:
     def _init_repo(self, repo: Path, pid: str, run_id: str | None, o: dict[str, Any], template: str,
                    qa: list[dict]) -> tuple[str, str]:
         self.publisher.ensure_repo(pid, f"{o.get('client_name') or pid}: built by the delivery harness")
-        if repo.exists():
-            shutil.rmtree(repo)
+        rmtree_force(repo)
         shutil.copytree(TEMPLATES / template, repo, ignore=shutil.ignore_patterns("__pycache__", "*.db*"))
         (repo / "REQUEST.md").write_text(
             f"# {o.get('client_name') or pid}\n\nOrder {o['order_id']} (run {run_id})\n\n{o['request_text']}\n",

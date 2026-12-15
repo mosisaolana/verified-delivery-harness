@@ -30,6 +30,8 @@ from pathlib import Path
 
 import httpx
 
+from .fsutil import rmtree_force
+
 log = logging.getLogger("harness.deploy")
 
 
@@ -89,8 +91,7 @@ class Deployer:
     def export_commit(self, repo_dir: Path, commit: str, product_id: str, version: str) -> Path:
         """Copy the repo's tree at `commit` into the version directory (git archive, no .git)."""
         dest = self.version_dir(product_id, version)
-        if dest.exists():
-            shutil.rmtree(dest)
+        rmtree_force(dest)
         dest.mkdir(parents=True)
         archive = subprocess.run(["git", "-C", str(repo_dir), "archive", "--format=tar", commit],
                                  check=True, capture_output=True).stdout

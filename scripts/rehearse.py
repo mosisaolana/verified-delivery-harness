@@ -31,6 +31,7 @@ sys.path.insert(0, str(ROOT / "scripts"))
 sys.path.insert(0, str(ROOT / "src"))
 from simhours_client import call  # noqa: E402
 from harness.server import load_dotenv  # noqa: E402
+from harness.fsutil import kill_tree, rmtree_force  # noqa: E402
 
 SECRET = "rehearsal-secret"
 
@@ -92,7 +93,10 @@ async def run(world_name: str) -> None:
     if not (os.environ.get("DEEPSEEK_API_KEY") or os.environ.get("SIMHOURS_MODEL_API_KEY")):
         print("Note: no model key in .env; the unknown-client build loop needs one (DEEPSEEK_API_KEY).")
     work = ROOT / ".rehearsal"
-    shutil.rmtree(work, ignore_errors=True)
+    try:
+        rmtree_force(work)
+    except PermissionError:  # an old rehearsal's process still holds a file: use a fresh folder
+        work = ROOT / f".rehearsal-{int(time.time())}"
     hp, wp = free_port(), free_port()
     script = {"gym": "fake_gym_world.py", "halden": "fake_halden_world.py"}[world_name]
     work.mkdir(parents=True, exist_ok=True)
@@ -170,7 +174,8 @@ async def run(world_name: str) -> None:
                                                                     "approvals", "status", "factory")}, indent=1)[:6000])
         print(f"\nRecords: {work / 'records'}  (ledger, conversations, gate, deliveries)")
     finally:
-        harness.terminate(); world.terminate()
+        kill_tree(harness); kill_tree(world)  # also stops the product apps the harness started
+        logf.close()
 
 
 if __name__ == "__main__":

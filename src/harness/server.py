@@ -175,6 +175,8 @@ def build_app(settings: Settings | None = None):
         run_id = prod["run_id"] if prod else None
         return await traffic.deliver(args, run_id=run_id)
 
+    import atexit
+    atexit.register(deployer.stop_all)  # Ctrl+C: stop the product apps too (they are separate processes)
     app = SimHoursAuth(mcp.streamable_http_app(), settings)
     app.state = {"store": store, "deployer": deployer, "traffic": traffic, "pipeline": pipeline}
     return app

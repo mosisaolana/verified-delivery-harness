@@ -206,7 +206,9 @@ class BuildLoop:
         """The builder's own check: the frame imports and config parses. Returns '' or the error."""
         p = subprocess.run([sys.executable, "-c", "import json, app; json.load(open('config.json'))"],
                            cwd=str(repo), capture_output=True, text=True, timeout=60,
-                           env={"PATH": __import__("os").environ.get("PATH", ""), "APP_STATE_DB": ":memory:"})
+                           env={**{k: v for k, v in __import__("os").environ.items()
+                                   if not k.startswith(("HARNESS_", "DEEPSEEK", "SIMHOURS_MODEL"))},
+                                "APP_STATE_DB": ":memory:", "WORLD_MCP_URL": ""})
         return "" if p.returncode == 0 else (p.stderr or p.stdout)[-2000:]
 
 
