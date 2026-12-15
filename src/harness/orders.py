@@ -67,6 +67,10 @@ def choose_template(client: str, request_text: str, brief: Any) -> tuple[str, st
     return "rule_app", None  # built by the build loop (needs a model; else generic_app)
 
 
+class GateRefused(RuntimeError):
+    """The gate refused a version; nothing was switched."""
+
+
 class OrderPipeline:
     def __init__(self, store: Store, deployer: Deployer, traffic: TrafficChannel, records: Records,
                  workdir: Path, template_dir: Path | None = None):
@@ -178,10 +182,20 @@ class OrderPipeline:
 
         # ---- testing + deploying
         version = "v1"
-        await self._gate_deploy_switch(o, pid, version, repo, commit, world_info, suite)
+        notes = f"{template}; gate suite={suite}; issue {issue}"
+        try:
+            await self._gate_deploy_switch(o, pid, version, repo, commit, world_info, suite)
+        except GateRefused as refused:
+            if template != "rule_app" or os.environ.get("HARNESS_SAFE_FALLBACK", "1") == "0":
+                raise
+            commit = await asyncio.to_thread(self._safe_fallback, o, repo, issue, commit, str(refused))
+            pushed = await asyncio.to_thread(self.publisher.push, repo, pid)
+            await self._gate_deploy_switch(o, pid, version, repo, commit, world_info, None, fallback=True)
+            notes = (f"SAFE FALLBACK: every request is handed to a person and no money moves; the generated rules "
+                     f"were refused by the gate (tag refused-{version}, gate/{pid}.jsonl); issue {issue}")
 
         release = {"product_id": pid, "version": version, "repo_url": self.publisher.repo_url(pid),
-                   "commit_sha": commit, "notes": f"{template}; gate suite={suite}; issue {issue}"}
+                   "commit_sha": commit, "notes": notes}
         await asyncio.to_thread(self.publisher.close_issue, pid, issue, f"Released as {version} ({commit}) in run {run_id}.")
         if world:
             await world.call("mark_build_complete", {"order_id": oid, "release": release})
@@ -460,9 +474,9 @@ class OrderPipeline:
             "SELECT * FROM orders WHERE product_id=? AND kind='new_product' ORDER BY created_at DESC", (pid,))
 
     async def _gate_deploy_switch(self, o: dict[str, Any], pid: str, version: str, repo: Path, commit: str,
-                                  world_info: dict[str, Any], suite: str | None) -> None:
+                                  world_info: dict[str, Any], suite: str | None, fallback: bool = False) -> None:
         oid, run_id = o["order_id"], o["run_id"]
-        app_dir = self.deployer.export_commit(repo, commit, pid, version)
+        app_dir = self.deployer.export_commit(repo, commit, pid, version + ("-fallback" if fallback else ""))
 
         self._set(oid, "testing", "gate", f"examiner checks on {version}")
         t0 = time.time()
@@ -473,13 +487,19 @@ class OrderPipeline:
                                            float(os.environ.get("HARNESS_MIN_PASS_RATE", "0.9")))
         elif suite:
             gate = await asyncio.to_thread(run_gate, self.records, pid, version, app_dir, suite)
+        elif fallback:
+            err = await asyncio.to_thread(BuildLoop.smoke, None, app_dir)
+            gate = {"passed": not err, "note": "safe fallback (fixed code from templates/rule_app_fallback, no "
+                                               "rules automated); smoke check only" + (f": {err[-300:]}" if err else "")}
+            self.records._append(f"gate/{pid}.jsonl", {"ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                                                       "product_id": pid, "version": version, "fallback": True, **gate})
         else:
             gate = {"passed": True, "note": "no suite"}
         self.records.stage(product_id=pid, order_id=oid, run_id=run_id, stage="evaluate", harness="examiner",
                            model=None, started=t0, outcome="pass" if gate["passed"] else "fail", commit=commit,
                            notes=json.dumps(gate)[:1000])
         if not gate["passed"]:
-            raise RuntimeError(f"gate refused {version}: {json.dumps(gate)[:300]}")
+            raise GateRefused(f"gate refused {version}: {json.dumps(gate)[:300]}")
         if isinstance(suite, Path) and (app_dir / "rules.py").exists():
             # Planted bugs: which ones do the checks catch? Runs in the background; never blocks the release.
             asyncio.get_running_loop().create_task(asyncio.to_thread(
@@ -504,6 +524,27 @@ class OrderPipeline:
         if old and old != version:
             self.store.upsert_version(pid, old, state="draining")
             asyncio.get_running_loop().create_task(self._stop_old(pid, old))
+
+    def _safe_fallback(self, o: dict[str, Any], repo: Path, issue: str, refused_commit: str, why: str) -> str:
+        """Commit the safe fallback (fixed rules.py/handler.py that hand every request to a person) on top of the
+        refused build, tagging the refused commit so the work is kept for a repair or a change order."""
+        oid, run_id, pid = o["order_id"], o["run_id"], o["product_id"]
+        t0 = time.time()
+        git(repo, "tag", "-f", "refused-v1", refused_commit)
+        for f in ("rules.py", "handler.py", "config.json"):
+            shutil.copy2(TEMPLATES / "rule_app_fallback" / f, repo / f)
+        (repo / "FALLBACK.md").write_text(
+            "# Safe fallback is live\n\nThe generated rules (tag `refused-v1`) did not pass the examiner's checks, "
+            "so this version hands every customer request to a person and moves no money.\n\n"
+            f"Gate: {why[:600]}\n", encoding="utf-8")
+        git(repo, "add", "-A")
+        git(repo, "commit", "-m", f"v1: safe fallback, generated rules refused by the gate ({issue})\n\n"
+            f"Issue: {issue}\nRun: {run_id}\nOrder: {oid}")
+        commit = git(repo, "rev-parse", "HEAD")
+        self.records.stage(product_id=pid, order_id=oid, run_id=run_id, stage="implement", harness="harness",
+                           model=None, started=t0, outcome="fallback", commit=commit,
+                           notes=f"refused build kept as tag refused-v1 ({refused_commit[:8]}); safe fallback committed")
+        return commit
 
     async def _stop_old(self, pid: str, version: str) -> None:
         await self.deployer.drain_and_stop(pid, version)

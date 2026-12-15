@@ -94,3 +94,46 @@ async def test_repair_edits_only_the_failing_rule(tmp_path):
         assert any(e["stage"] == "implement" and e["harness"] == "build_loop:repair" and e["outcome"] == "ok" for e in ledger)
     finally:
         h.terminate(); world.terminate()
+
+
+async def test_refused_build_goes_live_as_safe_fallback(tmp_path):
+    """The builder never fixes a money rule: the gate refuses, and v1 goes live as the safe fallback."""
+    hp, wp = free_port(), free_port()
+    env = {**os.environ, "HARNESS_SECRET": SECRET, "HARNESS_WORKDIR": str(tmp_path / "w"),
+           "HARNESS_RECORDS_DIR": str(tmp_path / "rec"), "PORT": str(hp), "PYTHONPATH": str(ROOT / "src"),
+           "HARNESS_FAKE_LLM": str(ROOT / "tests" / "fake_llm_fallback"), "HARNESS_MIN_PASS_RATE": "0.9"}
+    world = subprocess.Popen([sys.executable, str(ROOT / "scripts" / "fake_world.py")], env={**os.environ, "PORT": str(wp)})
+    h = subprocess.Popen([sys.executable, "-m", "harness"], env=env)
+    try:
+        wait_up(f"http://127.0.0.1:{hp}/healthz"); wait_up(f"http://127.0.0.1:{wp}/mcp")
+        url = f"http://127.0.0.1:{hp}/mcp"
+        await call(url, SECRET, "submit_order", {"order_id": "f1", "run_id": "rf", "kind": "new_product",
+                                                 "client_name": "Fee Desk", "request_text": "waive late fees",
+                                                 "world": {"mcp_url": f"http://127.0.0.1:{wp}/mcp", "factory_token": "f"}})
+        st = await wait_state(url, "f1", "live", timeout=180)
+        assert st["state"] == "live", st
+        repo = tmp_path / "w" / "products" / "fee-desk"
+        assert (repo / "FALLBACK.md").exists()
+        assert "refused-v1" in subprocess.run(["git", "tag"], cwd=repo, capture_output=True, text=True).stdout
+        r = await call(url, SECRET, "deliver", {"product_id": "fee-desk", "request_id": "d1", "kind": "ticket.created",
+                                               "payload": {"ticket_id": "t1", "fee": 20, "account_age_days": 400}})
+        assert r["status"] == "handled" and "needs a person" in r["summary"], r
+        rel = [json.loads(l) for l in (tmp_path / "rec" / "releases.jsonl").read_text().splitlines()]
+        assert rel[-1]["notes"].startswith("SAFE FALLBACK")
+    finally:
+        h.terminate(); world.terminate()
+
+
+def test_fallback_hands_over_with_the_tools_own_argument_names():
+    import importlib.util
+    d = ROOT / "templates" / "rule_app_fallback"
+    sys.path.insert(0, str(d))  # its handler imports the fallback rules
+    sp = importlib.util.spec_from_file_location("fallback_handler", d / "handler.py")
+    fb = importlib.util.module_from_spec(sp)
+    sp.loader.exec_module(fb)
+    schemas = {"refund_payment": {}, "escalate_to_staff": {"properties": {"ticket": {}, "reason": {}, "idempotency_key": {}},
+                                                           "required": ["ticket", "reason"]}, "send_reply": {}}
+    assert fb._pick_tool(schemas) == "escalate_to_staff"
+    args = fb._args(schemas["escalate_to_staff"], {"ticket": "t1", "fee": 20}, "why", "k1")
+    assert args == {"ticket": "t1", "reason": "why", "idempotency_key": "k1"}
+    assert fb._args({"properties": {"member_id": {}}, "required": ["member_id"]}, {"ticket": "t1"}, "why", "k") is None
