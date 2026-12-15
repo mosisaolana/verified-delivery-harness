@@ -468,10 +468,10 @@ class BuildLoop:
                      notes=f"wrote {written}" + (" (retry with feedback)" if feedback else ""))
         return usage
 
-    async def repair(self, ctx: dict, mold: dict, repo: Path, feedback: str) -> bool:
+    async def repair(self, ctx: dict, mold: dict, repo: Path, feedback: str) -> int:
         """A targeted repair of rules.py: edit blocks for the failing rules only (role "repair", which defaults to
         the builder's model). One model call instead of the two a full build takes; handler.py is untouched
-        because the checks only exercise decide(). Returns False when no edit applied (caller rebuilds fully)."""
+        because the checks only exercise decide(). Returns the number of edits applied (0: caller rebuilds fully)."""
         import time
         t0 = time.time()
         spec = self.facts_spec(ctx["pid"], mold)
@@ -484,7 +484,7 @@ class BuildLoop:
         files = parse_files(text)
         if not applied and "rules.py" in files:  # the model sent a whole file instead
             new, applied = files["rules.py"], 1
-        ok = applied > 0 and _compiles(new)
+        ok = applied > 0 and _compiles(new) and new != cur
         if ok:
             (repo / "rules.py").write_text(new, encoding="utf-8")
         if "config.json" in files:
@@ -494,8 +494,11 @@ class BuildLoop:
             except ValueError:
                 pass
         self._ledger(ctx, "implement", "repair", usage, t0, "ok" if ok else "no edit applied",
-                     notes=f"{applied} edits applied, {len(failed)} did not match")
-        return ok
+                     notes=f"{applied} edits applied, {len(failed)} did not match; "
+                           f"rules.py {len(cur.splitlines())} -> {len(new.splitlines())} lines" +
+                           (f"; unmatched: {failed[0][:120]!r}" if failed else "") +
+                           ("" if ok else f"; answer started: {text[:200]!r}"))
+        return applied if ok else 0
 
     def smoke(self, repo: Path) -> str:
         """The builder's own check: the frame imports and config parses. Returns '' or the error."""

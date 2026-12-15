@@ -149,6 +149,13 @@ async def run(world_name: str) -> None:
                                                     "virtual_now": tickets[tid].get("created_at", T),
                                                     "payload": {"ticket_id": tid}})
             print(f"  {tid:4} {d['status']:9} {d['summary'][:110]}\n       expected: {expected.get(tid)}")
+            if "COULD NOT HAND OVER" in d["summary"]:
+                print("       !! FAIL: this ticket reached no person")
+        st1 = await call(url, SECRET, "order_status", {"order_id": o["order_id"]})
+        rel_notes = json.dumps(st1.get("release") or {})
+        if "SAFE FALLBACK" in rel_notes:
+            print("\n  !! v1 is the SAFE FALLBACK (the gate refused the generated rules)" +
+                  (" and it has NO HAND-OVER TOOL: tickets reach nobody" if "WITHOUT HAND-OVER" in rel_notes else ""))
         again = await call(url, SECRET, "deliver", {"product_id": pid, "request_id": f"rq-{list(tickets)[0]}",
                                                     "kind": "ticket.created", "payload": {}})
         print(f"  repeat of the first request_id -> {again['status']} (must equal the first answer)")

@@ -117,11 +117,45 @@ async def test_refused_build_goes_live_as_safe_fallback(tmp_path):
         assert "refused-v1" in subprocess.run(["git", "tag"], cwd=repo, capture_output=True, text=True).stdout
         r = await call(url, SECRET, "deliver", {"product_id": "fee-desk", "request_id": "d1", "kind": "ticket.created",
                                                "payload": {"ticket_id": "t1", "fee": 20, "account_age_days": 400}})
-        assert r["status"] == "handled" and "needs a person" in r["summary"], r
+        assert r["status"] == "rejected" and "COULD NOT HAND OVER" in r["summary"], r  # fake world: no such tool
         rel = [json.loads(l) for l in (tmp_path / "rec" / "releases.jsonl").read_text().splitlines()]
         assert rel[-1]["notes"].startswith("SAFE FALLBACK")
     finally:
         h.terminate(); world.terminate()
+
+
+async def test_safe_fallback_hands_over_in_the_gym_world(tmp_path):
+    """Same refusal in a world with note and status tools (the gym): the fallback notes the ticket and sets it to
+    a needs-a-person status, and calls nothing else."""
+    hp, wp = free_port(), free_port()
+    env = {**os.environ, "HARNESS_SECRET": SECRET, "HARNESS_WORKDIR": str(tmp_path / "w"),
+           "HARNESS_RECORDS_DIR": str(tmp_path / "rec"), "PORT": str(hp), "PYTHONPATH": str(ROOT / "src"),
+           "HARNESS_FAKE_LLM": str(ROOT / "tests" / "fake_llm_fallback"), "HARNESS_MIN_PASS_RATE": "0.9"}
+    world = subprocess.Popen([sys.executable, str(ROOT / "scripts" / "fake_gym_world.py")], env={**os.environ, "PORT": str(wp)})
+    h = subprocess.Popen([sys.executable, "-m", "harness"], env=env)
+    try:
+        wait_up(f"http://127.0.0.1:{hp}/healthz"); wait_up(f"http://127.0.0.1:{wp}/mcp")
+        url = f"http://127.0.0.1:{hp}/mcp"
+        await call(url, SECRET, "submit_order", {"order_id": "f1", "run_id": "rf", "kind": "new_product",
+                                                 "client_name": "Fee Desk", "request_text": "waive late fees",
+                                                 "world": {"mcp_url": f"http://127.0.0.1:{wp}/mcp", "factory_token": "f"}})
+        st = await wait_state(url, "f1", "live", timeout=180)
+        assert st["state"] == "live", st
+        repo = tmp_path / "w" / "products" / "fee-desk"
+        assert (repo / "FALLBACK.md").exists()
+        assert "refused-v1" in subprocess.run(["git", "tag"], cwd=repo, capture_output=True, text=True).stdout
+        r = await call(url, SECRET, "deliver", {"product_id": "fee-desk", "request_id": "d1", "kind": "ticket.created",
+                                               "payload": {"ticket_id": "G1"}})
+        assert r["status"] == "handled" and "helpdesk_note" in r["summary"] and "helpdesk_set_status" in r["summary"], r
+        r2 = await call(url, SECRET, "deliver", {"product_id": "fee-desk", "request_id": "d2", "kind": "ticket.created",
+                                                "payload": {"ticket_id": "G1"}})
+        assert "already handed" in r2["summary"]
+        log = (await call(f"http://127.0.0.1:{wp}/mcp", "x", "test_state"))["log"]
+        assert [e[0] for e in log] == ["note", "status"] and log[1][2] == "escalated", log
+    finally:
+        h.terminate(); world.terminate()
+
+
 
 
 def test_fallback_hands_over_with_the_tools_own_argument_names():
@@ -133,7 +167,13 @@ def test_fallback_hands_over_with_the_tools_own_argument_names():
     sp.loader.exec_module(fb)
     schemas = {"refund_payment": {}, "escalate_to_staff": {"properties": {"ticket": {}, "reason": {}, "idempotency_key": {}},
                                                            "required": ["ticket", "reason"]}, "send_reply": {}}
-    assert fb._pick_tool(schemas) == "escalate_to_staff"
+    assert fb.handover_plan(schemas) == [("escalate_to_staff", "handover")]
     args = fb._args(schemas["escalate_to_staff"], {"ticket": "t1", "fee": 20}, "why", "k1")
-    assert args == {"ticket": "t1", "reason": "why", "idempotency_key": "k1"}
+    assert args == {"ticket": "t1", "reason": "why", "idempotency_key": "k1:handover"}
+    gym = {n: {} for n in ("helpdesk_get_ticket", "helpdesk_reply", "helpdesk_note", "helpdesk_set_status",
+                           "billing_refund", "membership_cancel", "teamchat_request_approval")}
+    assert fb.handover_plan(gym) == [("helpdesk_note", "note"), ("helpdesk_set_status", "status")]
+    st = {"properties": {"ticket_id": {}, "status": {"enum": ["open", "escalated", "closed"]}}, "required": ["ticket_id", "status"]}
+    assert fb._args(st, {"ticket_id": "G1"}, "why", "k", "status")["status"] in ("open", "escalated")
+    assert fb.handover_plan({"billing_refund": {}, "helpdesk_reply": {}}) == []
     assert fb._args({"properties": {"member_id": {}}, "required": ["member_id"]}, {"ticket": "t1"}, "why", "k") is None

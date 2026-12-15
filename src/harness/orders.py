@@ -191,7 +191,9 @@ class OrderPipeline:
             commit = await asyncio.to_thread(self._safe_fallback, o, repo, issue, commit, str(refused))
             pushed = await asyncio.to_thread(self.publisher.push, repo, pid)
             await self._gate_deploy_switch(o, pid, version, repo, commit, world_info, None, fallback=True)
-            notes = (f"SAFE FALLBACK: every request is handed to a person and no money moves; the generated rules "
+            plan = self._fallback_plan(pid)
+            notes = (f"SAFE FALLBACK{'' if plan else ' WITHOUT HAND-OVER TOOL'}: every request is handed to a person "
+                     f"via {plan or 'nothing'} and no money moves; the generated rules "
                      f"were refused by the gate (tag refused-{version}, gate/{pid}.jsonl); issue {issue}")
 
         release = {"product_id": pid, "version": version, "repo_url": self.publisher.repo_url(pid),
@@ -385,6 +387,7 @@ class OrderPipeline:
                         "which parameter applies. Change only what those rules need: every other check passes now.")
 
         deadline = time.time() + float(os.environ.get("HARNESS_BUILD_DEADLINE_S", "900"))
+        last_mode, last_best = "", -1
         if repair_first:  # replays: judge the current commit first, so attempt 1 repairs it instead of rewriting
             probe = self.deployer.export_commit(repo, commit, pid, f"{version}-try0")
             res = await asyncio.to_thread(run_gate, self.records, pid, f"{version}-try0", probe, suite, 1)
@@ -392,6 +395,7 @@ class OrderPipeline:
                 return commit
             runs0 = res.get("runs") if isinstance(res.get("runs"), list) else []
             best.update({"passed": min((r["passed"] for r in runs0), default=0), "commit": commit, "attempt": 0,
+                         "total": max((r["passed"] + r["failed"] for r in runs0), default=0),
                          "failing": sorted({f.split("::")[-1] for r in runs0 for f in r.get("failures", [])}),
                          "calls": {k: v for r in runs0 for k, v in r.get("calls", {}).items()}})
             feedback = make_feedback(best["failing"])
@@ -406,15 +410,23 @@ class OrderPipeline:
                 # Patch the best attempt so far, never a worse one (stops regressions between attempts).
                 git(repo, "checkout", best["commit"], "--", ".")
             t_b = time.time()
-            repaired = False
-            if best["commit"] and feedback.startswith("These checks failed"):
+            repaired = 0
+            n_fail = len(best["failing"] or [])
+            many = n_fail > max(8, 0.25 * best.get("total", 0))
+            stuck = last_mode == "repair" and best["passed"] <= last_best
+            last_best = best["passed"]
+            if best["commit"] and feedback.startswith("These checks failed") and not many and not stuck:
                 # Targeted repair of the best attempt: only the failing rules' code changes (one model call).
-                self._set(oid, "building", "implement", f"builder attempt {n}: repairing "
-                          f"{len(best['failing'] or [])} failing checks")
+                self._set(oid, "building", "implement", f"builder attempt {n}: repairing {n_fail} failing checks")
                 repaired = await loop.repair(ctx, mold, repo, feedback)
+                self._set(oid, "building", "implement", f"builder attempt {n}: repair applied {repaired} edits")
             if not repaired:
-                self._set(oid, "building", "implement", f"builder attempt {n}: calling builder")
+                why = ("too many failures for a targeted repair" if many and best["commit"] else
+                       "the last repair did not improve" if stuck else "")
+                self._set(oid, "building", "implement", f"builder attempt {n}: calling builder (full build"
+                          + (f": {why})" if why else ")"))
                 await loop.implement(ctx, mold, tools, repo, feedback)
+            last_mode = "repair" if repaired else "build"
             self._set(oid, "building", "implement", f"builder attempt {n}: code written in {time.time() - t_b:.0f}s; "
                                                     "running checks")
             git(repo, "add", "-A")
@@ -446,6 +458,7 @@ class OrderPipeline:
                 passed_n = min((r["passed"] for r in res.get("runs", [])), default=0)
                 if passed_n > best["passed"]:
                     best.update({"passed": passed_n, "commit": commit, "attempt": n,
+                                 "total": max((r["passed"] + r["failed"] for r in res.get("runs", [])), default=0),
                                  "failing": sorted({f.split("::")[-1] for r in res.get("runs", [])
                                                     for f in r.get("failures", [])}),
                                  "calls": {k: v for r in res.get("runs", []) for k, v in r.get("calls", {}).items()}})
@@ -551,18 +564,40 @@ class OrderPipeline:
         git(repo, "tag", "-f", "refused-v1", refused_commit)
         for f in ("rules.py", "handler.py", "config.json"):
             shutil.copy2(TEMPLATES / "rule_app_fallback" / f, repo / f)
+        plan = self._fallback_plan(pid)
+        loud = "" if plan else ("\n\n**WARNING: the world offers no hand-over, note or status tool this fallback can "
+                                "call, so requests are answered as not handed over and nothing changes.**")
         (repo / "FALLBACK.md").write_text(
             "# Safe fallback is live\n\nThe generated rules (tag `refused-v1`) did not pass the examiner's checks, "
             "so this version hands every customer request to a person and moves no money.\n\n"
-            f"Gate: {why[:600]}\n", encoding="utf-8")
+            f"Hand-over: {plan or 'NONE'}{loud}\n\nGate: {why[:600]}\n", encoding="utf-8")
         git(repo, "add", "-A")
         git(repo, "commit", "-m", f"v1: safe fallback, generated rules refused by the gate ({issue})\n\n"
             f"Issue: {issue}\nRun: {run_id}\nOrder: {oid}")
         commit = git(repo, "rev-parse", "HEAD")
         self.records.stage(product_id=pid, order_id=oid, run_id=run_id, stage="implement", harness="harness",
-                           model=None, started=t0, outcome="fallback", commit=commit,
-                           notes=f"refused build kept as tag refused-v1 ({refused_commit[:8]}); safe fallback committed")
+                           model=None, started=t0, outcome="fallback" if plan else "fallback-no-handover",
+                           commit=commit, notes=f"refused build kept as tag refused-v1 ({refused_commit[:8]}); safe "
+                                                f"fallback committed; hand-over plan {plan or 'NONE'}")
+        if not plan:
+            log.error("SAFE FALLBACK for %s has no hand-over tool in this world", pid)
         return commit
+
+    def _fallback_plan(self, pid: str) -> list:
+        """The fallback's hand-over plan for this world's tools (saved at build time)."""
+        import importlib.util
+        import sys as _sys
+        f = self.workdir / "tools" / f"{pid}.json"
+        tools = json.loads(f.read_text()) if f.exists() else []
+        d = TEMPLATES / "rule_app_fallback"
+        _sys.path.insert(0, str(d))
+        try:
+            sp = importlib.util.spec_from_file_location("fallback_handler_check", d / "handler.py")
+            m = importlib.util.module_from_spec(sp)
+            sp.loader.exec_module(m)
+        finally:
+            _sys.path.remove(str(d))
+        return m.handover_plan({t["name"]: t.get("input_schema") or t.get("inputSchema") or {} for t in tools})
 
     async def _stop_old(self, pid: str, version: str) -> None:
         await self.deployer.drain_and_stop(pid, version)

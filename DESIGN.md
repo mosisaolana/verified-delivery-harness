@@ -77,10 +77,16 @@ fix is in the harness, not in one product:
   `gate/disputes-<product>.jsonl`, and money upper-bound checks the recomputation supports are never weakened.
 - **Safe fallback (no shift without an app).** If the gate refuses a generated v1, the refused build is kept as
   git tag `refused-v1` and a fixed fallback (`templates/rule_app_fallback`, written by hand, not a model) is
-  committed on top, smoke-checked and released as v1. It hands each customer request to a person through a world
-  tool whose name says escalate / hand over / assign / transfer, once per ticket, filling only the tool's own
-  argument names from the payload; it never calls a money, approval, cancel or reply tool, and does nothing for
-  approval events and scheduled jobs. The release notes start with "SAFE FALLBACK" and `FALLBACK.md` says why.
+  committed on top, smoke-checked and released as v1. It hands each customer request to a person once per
+  ticket: through a hand-over tool (escalate / hand over / assign / transfer) if the world has one, else an
+  internal note plus a "needs a person" ticket status (the gym world: `helpdesk_note` + `helpdesk_set_status`
+  "escalated"), filling only the tools' own argument names; it never calls a money, approval, cancel, freeze or
+  reply tool, and does nothing for approval events and scheduled jobs. If the world offers none of these, the
+  release notes say "WITHOUT HAND-OVER TOOL", each ticket is answered "rejected: COULD NOT HAND OVER" and the
+  rehearsal prints a FAIL line, so it is never silent.
+- **When to repair and when to rebuild.** A targeted repair runs only when at most max(8, 25%) of the checks
+  fail and the previous repair improved the best attempt; otherwise the next attempt is a full build with the
+  bug report. (A run where flash's first build failed 28 checks spent four repairs on 25 failures.) The release notes start with "SAFE FALLBACK" and `FALLBACK.md` says why.
   A refused change order still leaves the previous version live. `HARNESS_SAFE_FALLBACK=0` turns it off.
 - **Output conventions.** Every decision cites its deciding rule, also on no-action outcomes, and a money
   action of $0 is returned as the no-money outcome.
