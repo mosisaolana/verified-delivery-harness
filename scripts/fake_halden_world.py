@@ -7,6 +7,7 @@ and converted here, and test_state reports dollars, so the rehearsal expectation
 """
 from __future__ import annotations
 
+import copy
 import os
 import re
 from typing import Any
@@ -286,7 +287,25 @@ def test_seed(orders: dict, tickets: dict, returns: dict | None = None, out_of_s
     W["tickets"].update({k: _live_ticket(t) for k, t in tickets.items()})
     W["returns"].update(returns or {})
     W["out_of_stock"] = {tuple(x) for x in (out_of_stock or [])}
+    # The practice copy's own ticket (live ids look like TK-101 / HO-101), used by the harness's practice smoke.
+    W["orders"].setdefault("HO-101", _live_order({
+        "order_id": "HO-101", "customer_email": "avery.cole@example.com", "delivered_on": "2026-12-01",
+        "shipping_fee": 0, "lines": [{"line_id": "L1", "name": "Rain jacket", "price_paid": 180.0}]}))
+    W["tickets"].setdefault("TK-101", {
+        "ticket_id": "TK-101", "customer": "avery.cole@example.com", "order_id": "HO-101", "channel": "email",
+        "text": "Hi, the rain jacket from order HO-101 is too big. The tags are still on. I'd like my money back please.",
+        "status": "open", "replies": 0, "merged_into": None, "created_at": "2026-12-14T08:20:00-05:00"})
+    W["snapshot"] = copy.deepcopy({k: v for k, v in W.items() if k not in ("factory", "snapshot")})
     return {"ok": True}
+
+
+@mcp.tool()
+def practice_reset() -> dict:
+    W["factory"].append({"tool": "practice_reset"})
+    snap = W.get("snapshot")
+    if snap:
+        W.update(copy.deepcopy(snap))
+    return ok({"reset": True})
 
 
 @mcp.tool()

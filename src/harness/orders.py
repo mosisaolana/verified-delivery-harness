@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import httpx
 import os
 import logging
 import re
@@ -243,6 +244,14 @@ class OrderPipeline:
             notes = (f"SAFE FALLBACK{'' if plan else ' WITHOUT HAND-OVER TOOL'}: every request is handed to a person "
                      f"via {plan or 'nothing'} and no money moves; the generated rules "
                      f"were refused by the gate (tag refused-{version}, gate/{pid}.jsonl); issue {issue}")
+
+        if world and template == "refund_desk":
+            self._set(oid, "testing", "practice", "practice tickets through the live app path")
+            smoke = await self._practice_smoke(o, pid, version, world_info, world)
+            if smoke.get("problems") and os.environ.get("HARNESS_HOLD_ON_PRACTICE", "1") != "0":
+                # Phase 1's clock is frozen until mark_build_complete: holding here costs no tickets.
+                raise RuntimeError("HELD before mark_build_complete: practice smoke found problems "
+                                   f"{smoke['problems'][:3]}; fix, then re-send this order (scripts/rerun_order.py)")
 
         release = {"product_id": pid, "version": version, "repo_url": self.publisher.repo_url(pid),
                    "commit_sha": commit, "notes": notes[:1800], **app_endpoints(world_info)}
@@ -651,6 +660,86 @@ class OrderPipeline:
                 f"({issue})\n\nIssue: {issue}\nRun: {run_id}\nOrder: {oid}")
             commit = git(repo, "rev-parse", "HEAD")
         return commit
+
+    async def _practice_smoke(self, o: dict[str, Any], pid: str, version: str, world_info: dict[str, Any],
+                              world: Any) -> dict[str, Any]:
+        """Run a few of the world's PRACTICE tickets through the deployed version (its own process, its own state
+        DB, the factory token), then practice_reset. This is the one check that sees the live world's real answer
+        shapes before any customer does. Problems: service errors, or every ticket with an order id answered
+        "send your order number" (the app could not read the ticket or the order)."""
+        res: dict[str, Any] = {"ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "product_id": pid,
+                               "version": version, "practice_smoke": True, "tickets": [], "problems": []}
+        try:
+            tools = {t["name"] for t in await world.list_tools()}
+        except Exception as e:  # noqa: BLE001
+            tools = set()
+            res["note"] = f"could not list tools: {e!r:.200}"
+        if not {"practice_reset", "helpdesk_get_ticket"} <= tools:
+            res["skipped"] = "world has no practice copy tools"
+            self.records._append(f"gate/{pid}.jsonl", res)
+            return res
+        found: list[tuple[str, str]] = []
+        for n in range(101, 113):
+            tid = f"TK-{n}"
+            try:
+                t = await world.call("helpdesk_get_ticket", {"ticket_id": tid})
+            except Exception:  # noqa: BLE001
+                continue
+            inner = t.get("ticket", t) if isinstance(t, dict) else {}
+            found.append((tid, str(inner.get("order_id") or "")))
+            if len(found) >= 4:
+                break
+        if not found:
+            res["skipped"] = "no practice tickets TK-101..TK-112 found"
+            self.records._append(f"gate/{pid}.jsonl", res)
+            return res
+        name = f"{version}-practice"
+        db = self.workdir / "state" / f"{pid}-practice.db"
+        for suffix in ("", "-wal", "-shm"):
+            try:
+                Path(str(db) + suffix).unlink()
+            except OSError:
+                pass
+        app_dir = self.deployer.version_dir(pid, version)
+        llm = modelcfg.resolve(json.loads(o["gateway_json"]) if o.get("gateway_json") else None)
+        env = {"WORLD_MCP_URL": world_info.get("mcp_url", ""),
+               "APP_TOKEN": world_info.get("factory_token") or world_info.get("app_token", ""), **llm}
+        try:
+            running = await self.deployer.start(pid, name, app_dir, env, state_db=db)
+            async with httpx.AsyncClient(timeout=90, trust_env=False) as c:
+                for tid, order_id in found:
+                    t0 = time.time()
+                    try:
+                        resp = await c.post(f"{running.url}/deliver", json={
+                            "request_id": f"practice:{tid}", "kind": "ticket.created", "product_id": pid,
+                            "virtual_now": o.get("virtual_now"), "payload": {"ticket_id": tid, "order_id": order_id}})
+                        r = resp.json()
+                        if not isinstance(r, dict) or "status" not in r:
+                            r = {"status": "error", "summary": f"HTTP {resp.status_code}: {resp.text[:200]}"}
+                    except Exception as e:  # noqa: BLE001
+                        r = {"status": "error", "summary": f"{e!r:.200}"}
+                    r = {"ticket_id": tid, "order_id": order_id, "status": r.get("status"),
+                         "summary": str(r.get("summary"))[:300], "seconds": round(time.time() - t0, 1)}
+                    res["tickets"].append(r)
+                    if "service error" in r["summary"] or r["status"] in ("error", "rejected"):
+                        res["problems"].append(f"{tid}: {r['summary'][:160]}")
+            with_order = [r for r in res["tickets"] if r["order_id"]]
+            if with_order and all("order number" in r["summary"] for r in with_order):
+                res["problems"].append("every practice ticket with an order id was answered 'send your order "
+                                       "number': the app cannot read tickets or orders")
+        except Exception as e:  # noqa: BLE001
+            res["problems"].append(f"practice app did not run: {e!r:.300}")
+        finally:
+            self.deployer.stop(pid, name)
+            try:
+                await world.call("practice_reset", {})
+                res["practice_reset"] = "ok"
+            except Exception as e:  # noqa: BLE001
+                res["practice_reset"] = f"failed: {e!r:.200}"
+        self.records._append(f"gate/{pid}.jsonl", res)
+        log.warning("practice smoke %s %s: %s", pid, version,
+                    "; ".join(f"{r['ticket_id']} {r['status']} {r['summary'][:80]}" for r in res["tickets"]))
+        return res
 
     def _first_order(self, pid: str) -> dict[str, Any] | None:
         return self.store._one(

@@ -136,11 +136,34 @@ async def discover(world: World, records: Records, product_id: str, order_id: st
     qa: list[dict] = []
     asked_pairs: set[tuple[str, str]] = set()
     people = people_of(brief)
+    # The same order re-run after a failure: the world counts questions per order (60), so answers already
+    # recorded for this order are reused instead of asked again.
+    earlier: dict[tuple[str, str], str] = {}
+    rec = records.root / "conversations" / product_id / f"{order_id}.jsonl"
+    if rec.exists():
+        import json as _json
+        for line in rec.read_text(encoding="utf-8").splitlines():
+            try:
+                e = _json.loads(line)
+            except ValueError:
+                continue
+            if e.get("kind") == "qa" and not str(e.get("answer", "")).startswith("[no answer"):
+                earlier[(e["person_id"], e["question"])] = e["answer"]
+    used = len(earlier)
 
     async def ask(person: dict, q: str) -> str | None:
-        if len(qa) >= MAX_QUESTIONS or (person["person_id"], q) in asked_pairs:
+        key = (person["person_id"], q)
+        if key in asked_pairs:
             return None
-        asked_pairs.add((person["person_id"], q))
+        if key in earlier:
+            asked_pairs.add(key)
+            ans = earlier[key]
+            qa.append({"kind": "qa", "n": len(qa) + 1, "person_id": person["person_id"], "role": person["role"],
+                       "question": q, "answer": ans, "reused": True})
+            return ans
+        if used + sum(1 for e in qa if not e.get("reused")) >= MAX_QUESTIONS:
+            return None
+        asked_pairs.add(key)
         try:
             ans = answer_text(await world.call("world_ask", {"person_id": person["person_id"], "question": q}))
         except Exception as e:  # noqa: BLE001

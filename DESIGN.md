@@ -195,4 +195,10 @@ line to fix, and the builder and repair prompts state the order (earlier date fi
   concrete, within the 60-question cap; it also reads every policy page into the conversation record.
 - The relay handled one item at a time; it now handles up to 8 at once (`--parallel`), because availability is
   graded per case against a deadline.
+- Practice smoke (`orders._practice_smoke`): before `mark_build_complete`, up to four of the world's practice
+  tickets (TK-101..) go through the deployed version in its own process and state DB with the factory token, then
+  `practice_reset`. If the app cannot read them (service errors, or "send your order number" for every ticket that
+  has an order id), the order is HELD and fails before the release: phase 1's clock is frozen until
+  `mark_build_complete`, so a fix and `scripts/rerun_order.py` cost no tickets. A re-run reuses the answers already
+  recorded for that order, because the world counts 60 questions per order. Result in `gate/<product>.jsonl`.
 - A retry tool must not reuse request ids: the harness answers a repeated request_id from its cache, by design.

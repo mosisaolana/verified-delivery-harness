@@ -339,7 +339,9 @@ async def execute(plan: P.Plan, order: P.Order | None, tid: str, key: str, email
                              summary=f"Ticket {tid}, order {oid}: {o} ${plan.approval_amount} "
                                      f"under {', '.join(plan.rules)}. {plan.reason}".strip(),
                              idempotency_key=f"approval:{key}")
-        aid = str(_get(r, "approval_id", "id") if isinstance(r, dict) else r)
+        if isinstance(r, dict) and isinstance(r.get("approval"), dict):
+            r = r["approval"]
+        aid = str(_get(r, "approval_id", "id", "request_id") if isinstance(r, dict) else r)
         state.add_approval(aid, key, tid, str(plan.approval_amount))
         await note(tid, f"{o.capitalize()} of ${plan.approval_amount} is above the approval limit; "
                         f"approval {aid} requested in {CONFIG['approval_channel']} (R10).")

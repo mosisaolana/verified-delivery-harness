@@ -100,11 +100,11 @@ class Deployer:
         return dest
 
     async def start(self, product_id: str, version: str, app_dir: Path, env: dict[str, str],
-                    timeout_s: float = 30.0) -> Running:
+                    timeout_s: float = 30.0, state_db: Path | None = None) -> Running:
         port = _free_port()
         full_env = {**os.environ, **env,
                     "APP_VERSION": version, "PRODUCT_ID": product_id,
-                    "APP_STATE_DB": str(self.state_db(product_id)), "PYTHONUNBUFFERED": "1"}
+                    "APP_STATE_DB": str(state_db or self.state_db(product_id)), "PYTHONUNBUFFERED": "1"}
         # The app gets the app token (live services) but never the registration secret.
         full_env.pop("HARNESS_SECRET", None)
         logf = open(self.workdir / "deploy" / product_id / f"{version}.log", "ab")
@@ -147,6 +147,11 @@ class Deployer:
             log.warning("drain timeout for %s %s", product_id, version)
         r.proc.terminate()
         self.running.pop((product_id, version), None)
+
+    def stop(self, product_id: str, version: str) -> None:
+        r = self.running.pop((product_id, version), None)
+        if r:
+            r.proc.terminate()
 
     def get(self, product_id: str, version: str) -> Running | None:
         return self.running.get((product_id, version))
