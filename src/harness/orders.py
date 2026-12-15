@@ -295,6 +295,8 @@ class OrderPipeline:
 
         self._set(oid, "building", "analyse", "writing the mold")
         tools = await world.list_tools()
+        (self.workdir / "tools").mkdir(exist_ok=True)
+        (self.workdir / "tools" / f"{pid}.json").write_text(json.dumps(tools), encoding="utf-8")  # for scripts/rebuild.py
         mold = await loop.mold(ctx, brief, o.get("request_text") or "", qa, tools)
         self._set(oid, "building", "examine", "examiner writing the checks")
         suite = await loop.examine(ctx, mold)
@@ -348,7 +350,13 @@ class OrderPipeline:
         reviewed: set[str] = set()
         commit = git(repo, "rev-parse", "HEAD")
         best: dict[str, Any] = {"passed": -1, "commit": None, "failing": None, "attempt": 0}
+        deadline = time.time() + float(os.environ.get("HARNESS_BUILD_DEADLINE_S", "900"))
         for n in range(1, attempts + 1):
+            if n > 1 and time.time() > deadline and best["commit"]:
+                self.records.stage(product_id=pid, order_id=oid, run_id=run_id, stage="implement", harness="harness",
+                                   model=None, started=time.time(), outcome="stopped",
+                                   notes=f"build deadline reached after {n - 1} attempts; using the best attempt")
+                break
             if best["commit"] and n > 1:
                 # Patch the best attempt so far, never a worse one (stops regressions between attempts).
                 git(repo, "checkout", best["commit"], "--", ".")

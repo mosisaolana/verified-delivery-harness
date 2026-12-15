@@ -54,7 +54,14 @@ python scripts\rehearse.py halden   # interim scenario against a local fake worl
 python scripts\rehearse.py gym      # an unknown client: exercises the Friday build loop with DeepSeek
 ```
 
-Each prints the order's progress, every delivery's answer next to what we expect, and the
+After a gym rehearsal, iterate on the build step alone (no world, no questions; minutes, not 25):
+
+```powershell
+python scripts\rebuild.py --gate-only      # which checks fail, with the input and what the app returned
+python scripts\rebuild.py --attempts 3     # rerun only the builder on the saved mold and checks
+```
+
+Each rehearsal prints the order's progress, every delivery's answer next to what we expect, and the
 world's effects. Records go to `.rehearsal\` (git-ignored), never into the real `ledger\`.
 Stop the real harness (window 1) first if it uses port 8000; the rehearsal picks free ports.
 

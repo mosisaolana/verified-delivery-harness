@@ -60,7 +60,9 @@ PART 2 keys (you are given part 1): facts_schema, decision_schema, examples, flo
   "needs_approval": "bool", "status": "...", "reason": "string", ...any other output fields}.
 "examples": [{"facts": {"kind": "...", ...}, "decision": {...}, "source": "who said it or 'derived from R?'"}] - one per rule,
   at most 12 in total.
-"flow": {"<kind>": ["step 1 ...", "..."]} - which world tools to call, in order, for each delivery kind, including
+"flow": {"<kind>": ["step 1 ...", "..."]} - for approval events say which facts they carry (approval id,
+  decision, the amount and target from the original request, stored by the app) and that an approved event applies
+  the money action without asking again - which world tools to call, in order, for each delivery kind, including
   idempotency keys built from business ids, approvals, retries, and what to do on duplicate events.
 "services": ["tool names the app uses"].
 "decisions": [{"decision": "...", "reason": "..."}] - design choices, including what a model may and may not decide
@@ -109,7 +111,9 @@ interface, and the world's tool list with input schemas. Write three files:
 1. rules.py - pure function decide(facts: dict, config: dict) -> dict implementing every rule in the mold exactly.
    Branch on facts["kind"] FIRST (one helper per delivery kind: customer messages, approval events, each
    schedule.<name> job), then apply that kind's rules; never route a scheduled job or an approval event through
-   customer-request logic. Missing optional fields must not crash it (use facts.get).
+   customer-request logic. An approval event means the approval step is OVER: never ask for approval again for it;
+   if approved, return the money action (with needs_approval false) using the amount/facts the event carries; if
+   denied or rejected, move no money. Missing optional fields must not crash it (use facts.get).
    following facts_schema and decision_schema. No I/O, no model calls, no randomness, no current time (use facts["now"]).
    Use Decimal for money and round half-up to cents; return money as float rounded to 2 places.
 2. handler.py - async def handle(kind: str, payload: dict, ctx) -> {"status": "handled"|"deferred"|"rejected",

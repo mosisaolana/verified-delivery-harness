@@ -56,10 +56,9 @@ class LLM:
         return os.environ.get(f"HARNESS_MODEL_{role.upper()}") or self.cfg["LLM_MODEL"] or "deepseek-flash"
 
     def _thinking(self, role: str) -> bool:
-        """DeepSeek V4 models think by default (slower, and temperature is ignored). We keep thinking for the
-        builder (code quality) and switch it off elsewhere (repeatable, cheaper). HARNESS_THINKING_<ROLE>=1/0."""
-        v = os.environ.get(f"HARNESS_THINKING_{role.upper()}")
-        return v == "1" if v is not None else role == "builder"
+        """DeepSeek V4 models think by default: slower, and temperature is ignored. Off for every role by default
+        (a builder attempt took 4-6 minutes with thinking in the third gym rehearsal); HARNESS_THINKING_<ROLE>=1."""
+        return os.environ.get(f"HARNESS_THINKING_{role.upper()}") == "1"
 
     async def chat(self, role: str, system: str, user: str, json_mode: bool = False,
                    max_tokens: int | None = None) -> tuple[str, Usage]:
