@@ -101,3 +101,25 @@ async def test_halden_order_to_change(servers):
     assert (work / "rec" / "gate" / "halden-trail.jsonl").exists()
     ledger = [json.loads(l) for l in (work / "rec" / "ledger" / "halden-trail.jsonl").read_text().splitlines()]
     assert {"discover", "implement", "evaluate", "deploy"} <= {e["stage"] for e in ledger}
+
+
+async def test_eight_tickets_at_once(servers):
+    """Eight deliveries in parallel (the relay's default): every one answered, none a service error, each
+    refund made once."""
+    url, wurl, work = servers
+    await call(wurl, "x", "test_seed", {"orders": data.ORDERS, "tickets": data.TICKETS,
+                                        "returns": {"e10@x.com": 4}})
+    ids = ["E3", "E4", "E5", "E6", "E7", "E8", "E9", "E10"]
+
+    async def one(t):
+        return await call(url, SECRET, "deliver", {"product_id": "halden-trail", "request_id": f"par-{t}",
+                                                   "kind": "ticket.created", "virtual_now": "2026-12-14T10:00:00Z",
+                                                   "payload": {"ticket_id": t}})
+    t0 = asyncio.get_running_loop().time()
+    out = await asyncio.gather(*(one(t) for t in ids))
+    took = asyncio.get_running_loop().time() - t0
+    bad = [(t, o) for t, o in zip(ids, out) if o["status"] not in ("handled", "deferred") or "error" in o["summary"]]
+    assert not bad, bad
+    s = await call(wurl, "x", "test_state")
+    assert len(s["refunds"]) == len({(r[0], r[1]) for r in s["refunds"]}), s["refunds"]
+    assert took < 60, took

@@ -122,7 +122,13 @@ class SimHoursAuth:
         if not prod or traffic is None:
             log.warning("webhook %s for run %s: no product yet", msg.get("type"), msg.get("run_id"))
             return await _json(send, 200, {"status": "ignored", "summary": "no product for this run"})
-        payload = msg.get("body") if isinstance(msg.get("body"), dict) else {"value": msg.get("body")}
+        raw = msg.get("body")
+        if isinstance(raw, (str, bytes)):
+            try:
+                raw = json.loads(raw)
+            except ValueError:
+                pass
+        payload = raw if isinstance(raw, dict) else {"value": raw}
         payload = {**payload, "event_id": payload.get("event_id") or msg.get("webhook_id")}
         args = {"product_id": prod["product_id"], "request_id": f"wh:{msg.get('webhook_id')}",
                 "kind": str(msg.get("type") or "webhook"), "virtual_now": payload.get("virtual_now"),

@@ -250,6 +250,7 @@ class OrderPipeline:
             smoke = await self._practice_smoke(o, pid, version, world_info, world)
             if smoke.get("problems") and os.environ.get("HARNESS_HOLD_ON_PRACTICE", "1") != "0":
                 # Phase 1's clock is frozen until mark_build_complete: holding here costs no tickets.
+                self.deployer.stop(pid, version)  # a re-run starts it again from the fixed code
                 raise RuntimeError("HELD before mark_build_complete: practice smoke found problems "
                                    f"{smoke['problems'][:3]}; fix, then re-send this order (scripts/rerun_order.py)")
 

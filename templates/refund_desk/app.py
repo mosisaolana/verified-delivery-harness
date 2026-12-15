@@ -17,6 +17,7 @@ a duplicate event (same event_id, or an approval already decided) changes nothin
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import logging
 import os
@@ -156,7 +157,7 @@ def normalize_order(raw: Any) -> tuple[P.Order, list[dict]] | None:
 
 def customer_of(order: P.Order | None, ticket: dict | None = None) -> str | None:
     meta = ORDER_META.get(order.order_id, {}) if order else {}
-    return meta.get("customer") or _get(ticket or {}, "customer", "customer_id") or (order.email if order else None)
+    return _get(ticket or {}, "customer", "customer_id") or meta.get("customer") or (order.email if order else None)
 
 
 def lines_of(key: str) -> list[str]:
@@ -310,9 +311,21 @@ async def execute(plan: P.Plan, order: P.Order | None, tid: str, key: str, email
 
     if o == "exchange":
         for lid in plan.exchange_lines:
-            sku = ORDER_META.get(oid, {}).get("skus", {}).get(lid)
-            await world.call("payments_exchange", order_id=oid, line_id=lid, sku=sku,
-                             idempotency_key=f"exchange:{oid}:{lid}")
+            sku = ORDER_META.get(oid, {}).get("skus", {}).get(lid) or lid
+            try:
+                r = await world.call("payments_exchange", order_id=oid, line_id=lid, sku=sku,
+                                     idempotency_key=f"exchange:{oid}:{lid}")
+            except WorldCallError as e:
+                if not _out_of_stock(str(e)):
+                    raise
+                r = {"error": "out_of_stock"}
+            if _out_of_stock(r):
+                await note(tid, f"Exchange for line {lid} refused: out of stock. Handing to a person to agree "
+                                f"an alternative with the customer.")
+                await reply(tid, key, "The item you'd like in exchange is out of stock right now. A member of our "
+                                      "team will contact you about the alternatives.", plan.rules)
+                return await finish(tid, key, plan, "with_person",
+                                    f"exchange out of stock; handed to a person ({', '.join(plan.rules)})", "handled")
         await label(oid, plan, key)
         await reply(tid, key, "We've set up your exchange and sent a return label.", plan.rules)
         return await finish(tid, key, plan, "solved", f"exchange ({', '.join(plan.rules)})", "handled")
@@ -320,8 +333,13 @@ async def execute(plan: P.Plan, order: P.Order | None, tid: str, key: str, email
     if o == "replacement":
         out_of_stock = False
         for lid in plan.replacement_lines:
-            r = await world.call("payments_replacement", order_id=oid, line_id=lid,
-                                 idempotency_key=f"replacement:{oid}:{lid}")
+            try:
+                r = await world.call("payments_replacement", order_id=oid, line_id=lid,
+                                     idempotency_key=f"replacement:{oid}:{lid}")
+            except WorldCallError as e:
+                if not _out_of_stock(str(e)):
+                    raise
+                r = {"error": "out_of_stock"}
             if _out_of_stock(r):
                 out_of_stock = True
         if out_of_stock and plan.fallback:
@@ -389,16 +407,20 @@ def _out_of_stock(r: Any) -> bool:
 
 
 async def label(oid: str | None, plan: P.Plan, key: str) -> None:
+    """One return label per return (the $8 fee is once per return), on the first returned line."""
     if oid and plan.free_label is not None:
-        lids = lines_of(key) or [None]
-        for lid in lids:  # the live world labels one order line at a time
-            await world.call("payments_label", order_id=oid, line_id=lid, free=bool(plan.free_label),
-                             idempotency_key=f"label:{key}" + (f":{lid}" if len(lids) > 1 else ""))
+        meta = ORDER_META.get(oid, {})
+        lid = (lines_of(key) or [l for l in meta.get("remaining", {}) if l != meta.get("ship_line")] or [None])[0]
+        if lid is None:
+            log.warning("no order line to put a label on for %s", oid)
+            return
+        await world.call("payments_label", order_id=oid, line_id=lid, free=bool(plan.free_label),
+                         idempotency_key=f"label:{key}")
 
 
 async def note(tid: str, body: str) -> None:
     await world.call("helpdesk_note", ticket_id=tid, body=body,
-                     idempotency_key=f"{tid}:note:{abs(hash(body)) % 10**8}")
+                     idempotency_key=f"{tid}:note:{hashlib.sha1(body.encode()).hexdigest()[:12]}")
 
 
 async def reply(tid: str, key: str, body: str, rules: list[str]) -> None:
@@ -450,7 +472,14 @@ async def on_approval(payload: dict, virtual_now: str | None) -> dict:
             if d["order_id"]:
                 got = normalize_order(await world.call("payments_get_order", order_id=d["order_id"]))
                 order = got[0] if got else None
-            res = await execute(plan, order, tid, appr["decision_key"], customer_of(order), {}, after_approval=True)
+            tk: dict = {}
+            try:
+                got_t = await world.call("helpdesk_get_ticket", ticket_id=tid)
+                tk = (got_t.get("ticket") or got_t) if isinstance(got_t, dict) else {}
+            except WorldCallError:
+                pass
+            res = await execute(plan, order, tid, appr["decision_key"], customer_of(order, tk), {},
+                                after_approval=True)
         else:
             await note(tid, f"Approval {aid} was rejected; handing to a person.")
             await reply(tid, appr["decision_key"], "We've reviewed your return and a member of our team will "

@@ -274,33 +274,81 @@ MONTHS = {m: i for i, m in enumerate(["january", "february", "march", "april", "
                                       "september", "october", "november", "december"], 1)}
 
 
+_MON = r"(january|february|march|april|may|june|july|august|september|october|november|december|jan|feb|mar|apr|jun|jul|aug|sep|sept|oct|nov|dec)\.?"
+_ORD = r"(?:st|nd|rd|th)?"
+
+
+def _month(m: str) -> int:
+    m = m.lower().rstrip(".")
+    for name, i in MONTHS.items():
+        if name.startswith(m[:3]):
+            return i
+    raise KeyError(m)
+
+
+def _dates(low: str) -> list[tuple[int, int]]:
+    """Month-day mentions in order of appearance: "November 15", "Nov 15th", "15 November"."""
+    found: list[tuple[int, int, int]] = []
+    for m in re.finditer(rf"\b{_MON}\s+(\d{{1,2}}){_ORD}\b", low):
+        found.append((m.start(), _month(m.group(1)), int(m.group(2))))
+    for m in re.finditer(rf"\b(\d{{1,2}}){_ORD}\s+(?:of\s+)?{_MON}\b", low):
+        found.append((m.start(), _month(m.group(2)), int(m.group(1))))
+    return [(mo, d) for _, mo, d in sorted(found)]
+
+
+def _dollars(s: str) -> list[str]:
+    return [f"{float(x.replace(',', '')):.2f}" for x in re.findall(r"\$\s*(\d[\d,]*(?:\.\d\d)?)", s)]
+
+
 def parse_refund_change(text: str, virtual_now: str | None, name: str) -> tuple[dict, list[str]]:
-    """Turn a change order into a new dated policy period. Returns (period, unparsed sentences)."""
+    """Turn a change order into a new dated policy period. Returns (period, unparsed sentences).
+    Each rule area is recognised by its words plus a number, in several phrasings; a sentence that sets
+    nothing and is not a known framing sentence is returned as unparsed (recorded in the mold, not applied)."""
     year = int((virtual_now or "2026")[:4])
     period: dict[str, Any] = {"name": name, "effective_from": virtual_now}
     understood: set[int] = set()
-    sentences = [s.strip() for s in re.split(r"(?<=[.!?])\s+", text) if s.strip()]
+    sentences = [s.strip() for s in re.split(r"(?<=[.!?;])\s+", text) if s.strip()]
     for i, s in enumerate(sentences):
         low = s.lower()
-        m = re.search(r"from (\w+) (\d{1,2}) to (\w+) (\d{1,2}) get (\d+) days", low)
-        if m and m.group(1) in MONTHS and m.group(3) in MONTHS:
-            period["holiday"] = {"delivered_from": f"{year}-{MONTHS[m.group(1)]:02d}-{int(m.group(2)):02d}",
-                                 "delivered_to": f"{year}-{MONTHS[m.group(3)]:02d}-{int(m.group(4)):02d}",
-                                 "window_days": int(m.group(5))}
+        ds = _dates(low)
+        days = [int(x) for x in re.findall(r"(\d{1,3})[- ]days?\b", low)]
+        if len(ds) >= 2 and days and ("deliver" in low or "order" in low or "holiday" in low):
+            (m1, d1), (m2, d2) = ds[0], ds[1]
+            y2 = year if m2 >= m1 else year + 1
+            period["holiday"] = {"delivered_from": f"{year}-{m1:02d}-{d1:02d}",
+                                 "delivered_to": f"{y2}-{m2:02d}-{d2:02d}", "window_days": days[0]}
             understood.add(i)
-        m = re.search(r"(\d+)\s*%\s*bonus", low)
+        elif re.search(r"(refund window|full refund|return window)", low) and days and not ds:
+            period["refund_window_days"] = days[0]
+            understood.add(i)
+        m = (re.search(r"(\d+(?:\.\d+)?)\s*%\s*(?:bonus|extra|more|on top|uplift|top-up)", low)
+             or re.search(r"bonus of (\d+(?:\.\d+)?)\s*%", low))
+        if m and "credit" in low:
+            v = float(m.group(1))
+            period["credit_bonus_pct"] = int(v) if v.is_integer() else v
+            understood.add(i)
+        if "approv" in low and _dollars(s):
+            period["approval_limit"] = _dollars(s)[-1]
+            understood.add(i)
+        if "label" in low and "fee" in low and _dollars(s):
+            period["label_fee"] = _dollars(s)[-1]
+            understood.add(i)
+        m = re.search(r"(?:late returns?|store credit or (?:an )?exchange)[^.]*?(?:until|up to|through|to) day (\d+)", low) \
+            or re.search(r"late[^.]*?(\d+) days", low)
+        if m and "bonus" not in low and not ds:
+            period["late_until_day"] = int(m.group(1))
+            understood.add(i)
+        m = re.search(r"more than (\d+) returns", low)
         if m:
-            period["credit_bonus_pct"] = int(m.group(1))
+            period["max_returns_90d"] = int(m.group(1))
             understood.add(i)
-        m = re.search(r"approval limit (?:drops|changes|goes|rises|moves)? ?(?:down |up )?to \$\s*(\d+(?:\.\d\d)?)", low)
-        if m:
-            period["approval_limit"] = f"{float(m.group(1)):.2f}"
+        m = re.search(r"(\d+)\s*%[^.]*(?:incomplete|missing|without)", low) or \
+            re.search(r"(?:incomplete|missing|without)[^.]*?(\d+)\s*%", low)
+        if m and "bonus" not in low:
+            period["incomplete_deduction_pct"] = int(m.group(1))
             understood.add(i)
-        m = re.search(r"(?:refund window|full refund) (?:is|becomes|changes to) (\d+) days", low)
-        if m:
-            period["refund_window_days"] = int(m.group(1))
-            understood.add(i)
-        if re.search(r"(everything else stays|keep 30|other orders keep|starts now|policy starts)", low):
+        if re.search(r"(everything else stays|everything else is the same|keep (?:their |the )?30|other orders keep|"
+                     r"starts? (?:now|today)|policy starts|takes effect|effective (?:now|immediately|today))", low):
             understood.add(i)
     unparsed = [s for i, s in enumerate(sentences) if i not in understood]
     return period, unparsed

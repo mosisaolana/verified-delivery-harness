@@ -18,6 +18,7 @@ from typing import Any
 
 from mcp import ClientSession
 from mcp.client.streamable_http import streamablehttp_client
+from mcp.shared.exceptions import McpError
 
 log = logging.getLogger("app.world")
 
@@ -102,14 +103,60 @@ class WorldAPI:
         amt = ((self.schemas.get("payments_refund") or {}).get("properties") or {}).get("amount") or {}
         return amt.get("type") == "integer" or "minor unit" in str(amt.get("description", "")).lower()
 
-    async def _raw(self, tool: str, args: dict[str, Any] | None, list_only: bool = False) -> Any:
+    async def _session(self) -> ClientSession | None:
+        """One long-lived MCP session for all calls (saves a handshake per call: run 1 spent ~2 s per call
+        from Addis). It lives in its own task; if it breaks, calls fall back to a fresh session each."""
+        if getattr(self, "_sess", None) is not None and not self._sess_task.done():
+            return self._sess
+        if getattr(self, "_sess_failed_at", 0) and asyncio.get_running_loop().time() - self._sess_failed_at < 30:
+            return None
+        ready = asyncio.Event()
+        self._sess, self._sess_stop = None, asyncio.Event()
         headers = {"Authorization": f"Bearer {self.token}"} if self.token else {}
-        async with streamablehttp_client(self.url, headers=headers, timeout=30) as (r, w, _):
-            async with ClientSession(r, w) as s:
-                await s.initialize()
-                if list_only:
-                    return await s.list_tools()
-                res = await s.call_tool(tool, args or {})
+
+        async def run() -> None:
+            try:
+                async with streamablehttp_client(self.url, headers=headers, timeout=30) as (r, w, _):
+                    async with ClientSession(r, w) as s:
+                        await s.initialize()
+                        self._sess = s
+                        ready.set()
+                        await self._sess_stop.wait()
+            except Exception as e:  # noqa: BLE001
+                log.warning("world session closed: %r", e)
+            finally:
+                self._sess = None
+                ready.set()
+
+        self._sess_task = asyncio.create_task(run())
+        try:
+            await asyncio.wait_for(ready.wait(), timeout=20)
+        except asyncio.TimeoutError:
+            pass
+        if self._sess is None:
+            self._sess_failed_at = asyncio.get_running_loop().time()
+        return self._sess
+
+    async def _raw(self, tool: str, args: dict[str, Any] | None, list_only: bool = False) -> Any:
+        res = None
+        s = await self._session() if os.environ.get("APP_WORLD_SESSION", "1") != "0" else None
+        if s is not None:
+            try:
+                res = await asyncio.wait_for(s.list_tools() if list_only else s.call_tool(tool, args or {}), 40)
+            except McpError as e:  # the world answered with a protocol error: the session itself is fine
+                raise WorldCallError(str(e)) from e
+            except Exception as e:  # noqa: BLE001 - transport trouble: drop the session, use a fresh one below
+                log.warning("world session call %s failed (%r); using a fresh session", tool or "list", e)
+                self._sess_stop.set()
+                self._sess, res = None, None
+        if res is None:
+            headers = {"Authorization": f"Bearer {self.token}"} if self.token else {}
+            async with streamablehttp_client(self.url, headers=headers, timeout=30) as (r, w, _):
+                async with ClientSession(r, w) as cs:
+                    await cs.initialize()
+                    res = await (cs.list_tools() if list_only else cs.call_tool(tool, args or {}))
+        if list_only:
+            return res
         obj = _obj(res)
         if getattr(res, "isError", False):
             raise WorldCallError(json.dumps(obj) if not isinstance(obj, str) else obj)
