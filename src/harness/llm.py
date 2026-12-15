@@ -70,7 +70,7 @@ class LLM:
         return os.environ.get(f"HARNESS_THINKING_{role.upper()}") == "1"
 
     async def chat(self, role: str, system: str, user: str, json_mode: bool = False,
-                   max_tokens: int | None = None) -> tuple[str, Usage]:
+                   max_tokens: int | None = None, temperature: float = 0.0) -> tuple[str, Usage]:
         # Our own cap per answer (DeepSeek V4 allows far more); thinking tokens need room too.
         max_tokens = min(max_tokens or 32000, int(os.environ.get("HARNESS_MAX_OUTPUT_TOKENS", "32000")))
         model = self.model_for(role)
@@ -83,7 +83,7 @@ class LLM:
                 plain = Path(fake) / "builder.txt"  # canned sets without a repair answer
             text = (nth if nth.exists() else plain).read_text(encoding="utf-8")
             return text, Usage(model="fake", tokens_in=len(user) // 4, tokens_out=len(text) // 4, cost_usd=0.0)
-        body: dict[str, Any] = {"model": model, "temperature": 0, "max_tokens": max_tokens,
+        body: dict[str, Any] = {"model": model, "temperature": temperature, "max_tokens": max_tokens,
                                 "messages": [{"role": "system", "content": system},
                                              {"role": "user", "content": user}]}
         if json_mode:

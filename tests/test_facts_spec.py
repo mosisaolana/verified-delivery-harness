@@ -56,3 +56,13 @@ def test_frame_dates_equal_their_strings():
     assert x == "2025-03-31" and "2025-03-31" == x and x != "2025-04-01"
     assert x < "2025-04-01" and dt.add_months("2025-01-31", 1) == "2025-02-28"
     assert {x: 1}[dt.d("2025-03-31")] == 1 and str(x) == "2025-03-31"
+
+
+def test_repair_defs_keep_future_import_first_and_accept_fenced_code():
+    from harness.build_loop import apply_defs, _compiles
+    src = '"""doc"""\nfrom __future__ import annotations\n\nfrom decimal import Decimal\n\n\ndef decide(f, c):\n    return 1\n'
+    new, n, _ = apply_defs(src, "=== DEFS: rules.py ===\nfrom decimal import ROUND_HALF_UP\n\ndef decide(f, c):\n"
+                                "    return 2\n=== END ===")
+    assert n == 2 and _compiles(new) and new.index("__future__") < new.index("ROUND_HALF_UP")
+    new, n, _ = apply_defs(src, "Fix:\n```python\ndef decide(f, c):\n    return 3\n```\n")
+    assert n == 1 and "return 3" in new and _compiles(new)

@@ -437,6 +437,7 @@ class OrderPipeline:
         deadline = time.time() + float(os.environ.get("HARNESS_BUILD_DEADLINE_S", "900"))
         last_mode, last_best, stale_repairs, repair_history = "", -1, 0, []
         handler_problems: list[str] = []
+        force_dispute = False
         world_env = getattr(loop, "world_env", None)
         if repair_first:  # replays: judge the current commit first, so attempt 1 repairs it instead of rewriting
             probe = self.deployer.export_commit(repo, commit, pid, f"{version}-try0")
@@ -484,12 +485,28 @@ class OrderPipeline:
                 self._set(oid, "building", "implement", f"builder attempt {n}: repairing {n_fail} failing checks")
                 repaired = await loop.repair(ctx, mold, repo, feedback, "\n".join(repair_history[-3:]))
                 if not repaired:
-                    repair_history.append(f"attempt {n}: your answer could not be applied (send whole functions in "
-                                          "a DEFS block)")
-                    self._set(oid, "building", "implement", f"builder attempt {n}: repair could not be applied; "
-                              "retrying the repair once")
+                    why_not = getattr(loop, "last_repair_problem", "") or "unknown"
+                    repair_history.append(f"attempt {n}: your answer could not be applied ({why_not}); send the "
+                                          "complete changed functions in one === DEFS: rules.py === block")
+                    self._set(oid, "building", "implement", f"builder attempt {n}: repair could not be applied "
+                              f"({why_not}); retrying the repair once")
                     repaired = await loop.repair(ctx, mold, repo, feedback, "\n".join(repair_history[-3:]))
-                self._set(oid, "building", "implement", f"builder attempt {n}: repair changed {repaired} definitions")
+                if not repaired and (getattr(loop, "repair_disputes", None) or
+                                     str(getattr(loop, "last_repair_problem", "")).startswith("the answer repeats")):
+                    # The builder holds that its code is right for these checks: the examiner reviews them now,
+                    # instead of a full rebuild that would only rewrite correct code.
+                    force_dispute = True
+                    repaired = -1
+                    self._set(oid, "building", "implement", f"builder attempt {n}: builder says the code is right "
+                              f"({', '.join(loop.repair_disputes[:5]) or 'unchanged code'}); asking the examiner")
+                else:
+                    self._set(oid, "building", "implement", f"builder attempt {n}: repair changed {repaired} definitions")
+            if not repaired and not rules_green and best["commit"] and time.time() > deadline:
+                self.records.stage(product_id=pid, order_id=oid, run_id=run_id, stage="implement", harness="harness",
+                                   model=None, started=time.time(), outcome="stopped",
+                                   notes=f"build deadline reached in attempt {n}; no full build; using the best attempt")
+                git(repo, "checkout", best["commit"], "--", ".")
+                break
             if not repaired and not rules_green:
                 if handler_problems:
                     feedback += "\n\n" + handler_feedback(handler_problems)
@@ -559,14 +576,18 @@ class OrderPipeline:
                 # the examiner reviews the tests against the mold, may ask the client, and may fix or drop tests.
                 # ...or at once when the check itself breaks a frame convention (found without a model).
                 linted = set(lint_checks({k: v for r in res.get("runs", []) for k, v in r.get("calls", {}).items()}))
-                suspects = sorted(f for f in failing if (fail_count[f] >= 2 or f in linted) and f not in reviewed)
+                suspects = sorted(f for f in failing if (fail_count[f] >= 2 or f in linted or force_dispute)
+                                  and (f not in reviewed or force_dispute))
+                force_dispute = False
                 if suspects and disputes < 3:
                     disputes += 1
                     rule_ids = {m for f in suspects for m in re.findall(r"test_(R\d+)", f)}
                     related = sorted({f for f in fail_count if any(f.startswith(f"test_{i}_") for i in rule_ids)})
                     reviewed.update(related)
                     self._set(oid, "building", "dispute", f"examiner reviewing {', '.join(related)}")
-                    assertions = [a for r in res.get("runs", []) for a in r.get("assertions", [])]
+                    assertions = [a for r in res.get("runs", []) for a in r.get("assertions", [])] + \
+                        [f"THE BUILDER (who cannot see the checks) SAYS: {l}"
+                         for l in (getattr(loop, "repair_dispute_lines", None) or [])]
                     calls = {k: v for r in res.get("runs", []) for k, v in r.get("calls", {}).items()}
                     verdicts = await loop.dispute(ctx, mold, suite, related, assertions, people, calls)
                     asks = [v for v in verdicts if v.get("verdict") == "ask" and v.get("person_id") and v.get("question")]

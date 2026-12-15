@@ -205,6 +205,8 @@ interface, and the world's tool list with input schemas. Write three files:
    Dates: `import frame_dates as dates` and use ONLY dates.within_months / within_days / add_months / add_days /
    full_months_between / days_between / iso for date rules (conventions in the frame interface: "within the first
    N months" means now < add_months(start, N); "within N days" includes day N), never your own month math.
+   The code must run on Python 3.11: inside an f-string never reuse the string's own quote character and never
+   put a backslash in a {...} expression (write x = facts["k"] first, then f"{x}").
    Use Decimal for money and round half-up to cents; return money as float rounded to 2 places.
 2. handler.py - async def handle(kind: str, payload: dict, ctx) -> {"status": "handled"|"deferred"|"rejected",
    "summary": str} and def entity_of(kind, payload) -> str. It gathers facts from the payload and world tools
@@ -246,6 +248,9 @@ of 0 gives the no-money outcome; facts.get("already_processed") -> duplicate no-
 different from facts["decision"] -> contradiction (not a duplicate); numbers come from their own fact fields,
 never from free text; cite every rule that decided the action, amount or date; when a rule decides a fee or
 refund, "amount" is a number (0.0 when waived/exempt/free), never null.
+The code must run on Python 3.11: inside an f-string never reuse its own quote character or put a backslash in
+a {...} expression. If the current code already gives the right result for a failing check's input in your
+reading of the mold, say so in a line "DISPUTE: <test name>: <why>" instead of repeating unchanged code.
 Reply with the COMPLETE new version of each top-level function (or constant) of rules.py you change, and nothing
 you do not change, in one block:
 === DEFS: rules.py ===
@@ -263,7 +268,11 @@ def apply_defs(src: str, text: str) -> tuple[str, int, list[str]]:
     """Replace whole top-level definitions of src by name with those in the DEFS block(s) of text.
     Returns (new source, definitions applied, problems). Robust to whitespace: matching is by name, not text."""
     applied, problems = 0, []
-    for block in DEFS_BLOCK.findall(text):
+    blocks = DEFS_BLOCK.findall(text)
+    if not blocks and "<<<<<<< SEARCH" not in text and "=== FILE: rules.py" not in text:
+        # Answers that skip the DEFS header: take fenced python code, else the whole answer if it parses.
+        blocks = re.findall(r"```(?:python|py)?\n(.*?)```", text, re.S) or [text]
+    for block in blocks:
         block = block.strip("`\n")
         if block.startswith("python\n"):
             block = block[7:]
@@ -278,7 +287,7 @@ def apply_defs(src: str, text: str) -> tuple[str, int, list[str]]:
             piece = "\n".join(new_lines[start:node.end_lineno])
             if isinstance(node, (ast.Import, ast.ImportFrom)):
                 if piece not in src:
-                    src = piece + "\n" + src
+                    src = _add_import(src, piece)
                     applied += 1
                 continue
             name = _def_name(node)
@@ -314,6 +323,24 @@ def sync_config(repo: Path, mold: dict) -> None:
     for k, v in (mold.get("parameters") or {}).items():
         cfg[k] = v.get("value") if isinstance(v, dict) and "value" in v else v
     path.write_text(json.dumps(cfg, indent=2) + "\n", encoding="utf-8")
+
+
+def _add_import(src: str, line: str) -> str:
+    """Insert an import after the docstring, __future__ imports and existing imports (a __future__ import must
+    stay first, or the module does not compile)."""
+    try:
+        tree = ast.parse(src)
+    except SyntaxError:
+        return line + "\n" + src
+    after = 0
+    for i, n in enumerate(tree.body):
+        if (i == 0 and isinstance(n, ast.Expr) and isinstance(getattr(n, "value", None), ast.Constant)) or \
+                isinstance(n, (ast.Import, ast.ImportFrom)):
+            after = n.end_lineno
+        else:
+            break
+    lines = src.split("\n")
+    return "\n".join(lines[:after] + [line] + lines[after:])
 
 
 def _def_name(node) -> str | None:
@@ -626,7 +653,10 @@ class BuildLoop:
                                                                                 or "{}"))) +
                 "\n\nCURRENT rules.py:\n" + cur + "\n\nBUG REPORT:\n" + feedback +
                 (f"\n\nEARLIER REPAIRS OF THIS CODE THAT DID NOT WORK (try a different fix):\n{history}" if history else ""))
-        text, usage = await self.llm.chat("repair", REPAIR, user)
+        # A retry (history given) samples differently: the same input at temperature 0 gives the same answer.
+        text, usage = await self.llm.chat("repair", REPAIR, user, temperature=0.6 if history else 0.0)
+        self.repair_disputes = re.findall(r"^DISPUTE:\s*(test_\w+)", text, re.M)
+        self.repair_dispute_lines = re.findall(r"^DISPUTE:.*$", text, re.M)
         new, applied, failed = apply_defs(cur, text)
         if not applied:  # older edit-block answers still work
             new, applied, failed2 = apply_edits(cur, text)
@@ -634,7 +664,11 @@ class BuildLoop:
         files = parse_files(text)
         if not applied and "rules.py" in files:  # the model sent a whole file instead
             new, applied = files["rules.py"], 1
-        ok = applied > 0 and _compiles(new) and new != cur
+        cerr = _compile_error(new) if applied else ""
+        reason = ("no definitions found in the answer" if not applied else
+                  f"the result does not compile on Python {sys.version_info.major}.{sys.version_info.minor}: {cerr}"
+                  if cerr else "the answer repeats the current code unchanged" if new == cur else "")
+        ok = not reason
         if ok:
             (repo / "rules.py").write_text(new, encoding="utf-8")
         if "config.json" in files:
@@ -648,7 +682,9 @@ class BuildLoop:
                      notes=f"{applied} edits applied, {len(failed)} did not match; "
                            f"rules.py {len(cur.splitlines())} -> {len(new.splitlines())} lines" +
                            (f"; unmatched: {failed[0][:120]!r}" if failed else "") +
-                           ("" if ok else f"; answer started: {text[:300]!r}; ended: {text[-200:]!r}"))
+                           ("" if ok else f"; NOT APPLIED: {reason}; answer started: {text[:300]!r}; "
+                                          f"ended: {text[-200:]!r}"))
+        self.last_repair_problem = reason
         return applied if ok else 0
 
     def smoke_samples(self, mold: dict) -> list[dict]:
@@ -847,11 +883,21 @@ def derive_facts_spec(calls: list[dict], declared: Any) -> dict:
     return spec
 
 
+def _compile_error(code: str) -> str:
+    try:
+        compile(code, "rules.py", "exec")
+        return ""
+    except (SyntaxError, ValueError) as e:
+        line = getattr(e, "lineno", None)
+        src_line = code.split("\n")[line - 1].strip()[:160] if line and line <= len(code.split("\n")) else ""
+        return f"{type(e).__name__} line {line}: {getattr(e, 'msg', str(e))} [{src_line}]"
+
+
 def _compiles(code: str) -> bool:
     try:
-        ast.parse(code)
+        compile(code, "rules.py", "exec")
         return True
-    except SyntaxError:
+    except (SyntaxError, ValueError):
         return False
 
 
