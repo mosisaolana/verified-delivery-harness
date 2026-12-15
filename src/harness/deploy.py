@@ -154,10 +154,16 @@ class Deployer:
         r.proc.terminate()
         self.running.pop((product_id, version), None)
 
-    def stop(self, product_id: str, version: str) -> None:
+    def stop(self, product_id: str, version: str, wait: bool = False) -> None:
         r = self.running.pop((product_id, version), None)
         if r:
             r.proc.terminate()
+            if wait:  # until it has exited, so its folder can be replaced
+                try:
+                    r.proc.wait(timeout=15)
+                except subprocess.TimeoutExpired:
+                    r.proc.kill()
+                    r.proc.wait(timeout=10)
 
     def get(self, product_id: str, version: str) -> Running | None:
         return self.running.get((product_id, version))

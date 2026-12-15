@@ -773,7 +773,19 @@ class OrderPipeline:
     async def _gate_deploy_switch(self, o: dict[str, Any], pid: str, version: str, repo: Path, commit: str,
                                   world_info: dict[str, Any], suite: str | None, fallback: bool = False) -> None:
         oid, run_id = o["order_id"], o["run_id"]
-        app_dir = self.deployer.export_commit(repo, commit, pid, version + ("-fallback" if fallback else ""))
+        dir_name = version + ("-fallback" if fallback else "")
+        existing = self.deployer.get(pid, version)
+        prev = self.store.get_version(pid, version) or {}
+        keep = bool(existing and self.traffic.live_version(pid) == version
+                    and (self.store.get_product(pid) or {}).get("run_id") == run_id
+                    and prev.get("commit_sha") == commit and not fallback)
+        if existing and not keep:
+            # A copy of this version is still running from its folder: an earlier run's app, or a re-run with new
+            # code. Stop it before the folder is replaced (Windows cannot delete a folder a process runs in).
+            log.warning("stopping %s %s (run %s) before exporting the new build", pid, version, prev.get("run_id"))
+            await asyncio.to_thread(self.deployer.stop, pid, version, True)
+        app_dir = (self.deployer.version_dir(pid, dir_name) if keep
+                   else self.deployer.export_commit(repo, commit, pid, dir_name))
 
         self._set(oid, "testing", "gate", f"examiner checks on {version}")
         t0 = time.time()
@@ -812,7 +824,6 @@ class OrderPipeline:
 
         self._set(oid, "deploying", "start", f"starting {version} beside the live version")
         t0 = time.time()
-        prev_commit = (self.store.get_version(pid, version) or {}).get("commit_sha")
         self.store.upsert_version(pid, version, commit_sha=commit, state="starting", order_id=oid, run_id=run_id)
         llm = modelcfg.resolve(json.loads(o["gateway_json"]) if o.get("gateway_json") else None)
         if llm["LLM_SOURCE"] == "none":
@@ -821,9 +832,7 @@ class OrderPipeline:
                 llm = modelcfg.resolve(json.loads(first["gateway_json"]))
         env = {"WORLD_MCP_URL": world_info.get("mcp_url", ""), "APP_TOKEN": world_info.get("app_token", ""), **llm}
         existing = self.deployer.get(pid, version)
-        prod = self.store.get_product(pid) or {}
-        if existing and self.traffic.live_version(pid) == version and prod.get("run_id") == run_id \
-                and prev_commit == commit:
+        if keep and existing:
             # A re-run of an order whose version is already serving customers with this same code: never kill
             # it mid-traffic. (New code is restarted below: the live copy must be the commit the gate passed.)
             log.warning("%s %s is live and running: keeping it (re-run)", pid, version)
