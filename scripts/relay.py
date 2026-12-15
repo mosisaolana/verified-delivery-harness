@@ -199,6 +199,13 @@ async def main() -> int:
     ap.add_argument("--once", action="store_true", help="handle at most one item, then exit")
     ap.add_argument("--wait", type=float, default=20, help="long-poll seconds (at most 25)")
     a = ap.parse_args()
+    loop = asyncio.get_running_loop()
+
+    def quiet(lp, ctx):  # Windows logs WinError 10054 when the relay server closes a socket: harmless
+        if isinstance(ctx.get("exception"), ConnectionResetError):
+            return
+        lp.default_exception_handler(ctx)
+    loop.set_exception_handler(quiet)
     url, key = relay_settings()
     local = f"http://127.0.0.1:{os.environ.get('PORT', '8000')}/mcp"
     secret = os.environ.get("HARNESS_SECRET", "")
