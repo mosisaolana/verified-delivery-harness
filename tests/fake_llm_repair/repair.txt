@@ -1,0 +1,7 @@
+=== EDIT: rules.py ===
+<<<<<<< SEARCH
+        return {"action": "waive", "amount": amount, "needs_approval": amount >= config["approval_limit"], "rules": ["R1", "R2"]}
+=======
+        return {"action": "waive", "amount": amount, "needs_approval": amount > config["approval_limit"], "rules": ["R1", "R2"]}
+>>>>>>> REPLACE
+=== END ===

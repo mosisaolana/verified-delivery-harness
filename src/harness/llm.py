@@ -53,7 +53,10 @@ class LLM:
         return bool(self.cfg["LLM_BASE_URL"] and self.cfg["LLM_API_KEY"]) or bool(os.environ.get("HARNESS_FAKE_LLM"))
 
     def model_for(self, role: str) -> str:
-        return os.environ.get(f"HARNESS_MODEL_{role.upper()}") or self.cfg["LLM_MODEL"] or "deepseek-flash"
+        own = os.environ.get(f"HARNESS_MODEL_{role.upper()}")
+        if not own and role == "repair":  # repairs default to the builder's model
+            own = os.environ.get("HARNESS_MODEL_BUILDER")
+        return own or self.cfg["LLM_MODEL"] or "deepseek-flash"
 
     def _thinking(self, role: str) -> bool:
         """DeepSeek V4 models think by default: slower, and temperature is ignored. Off for every role by default
@@ -69,7 +72,10 @@ class LLM:
         if fake:  # tests: canned answers per role, from a directory (<role>.<n>.txt for the n-th call, else <role>.txt)
             n = self._fake_calls[role] = self._fake_calls.get(role, 0) + 1
             nth = Path(fake) / f"{role}.{n}.txt"
-            text = (nth if nth.exists() else Path(fake) / f"{role}.txt").read_text(encoding="utf-8")
+            plain = Path(fake) / f"{role}.txt"
+            if role == "repair" and not nth.exists() and not plain.exists():
+                plain = Path(fake) / "builder.txt"  # canned sets without a repair answer
+            text = (nth if nth.exists() else plain).read_text(encoding="utf-8")
             return text, Usage(model="fake", tokens_in=len(user) // 4, tokens_out=len(text) // 4, cost_usd=0.0)
         body: dict[str, Any] = {"model": model, "temperature": 0, "max_tokens": max_tokens,
                                 "messages": [{"role": "system", "content": system},

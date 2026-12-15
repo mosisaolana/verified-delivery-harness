@@ -50,7 +50,8 @@ PART 2 keys (you are given part 1): facts_schema, facts_by_kind, decision_schema
   or other events, and scheduled jobs (schedule.<name>) the people mentioned.
 "rules": [{"id": "R1", "text": "precise rule with numbers", "source": {"person_id": "...", "question_n": n} or null,
   "default": true|false, "money": true|false, "reason": "why this rule / why this default"}] - every rule that
-  decides an outcome, each testable. "money": true when the rule decides an amount, an approval, or whether money
+  decides an outcome, each testable. If the client's brief numbers or names its own rules, use THEIR ids and order
+  (one mold rule per client rule; split one only as R3a, R3b) so the ids are stable and traceable to the client. "money": true when the rule decides an amount, an approval, or whether money
   moves (these checks must always pass before release).
 "parameters": {"name": {"value": ..., "rule": "R?", "default": true|false, "source": {...} or null}} - every number
   a policy change could touch. Date limits follow the frame's convention ("within the first N months" = before
@@ -189,6 +190,46 @@ Output each file exactly as:
 <content>
 === END ===
 (and the same for handler.py and config.json). No other text."""
+
+
+REPAIR = """You are the builder, repairing rules.py. Most checks pass now; some fail. You get the MOLD, the shared
+FACTS SPEC, the current rules.py and a bug report (failing check names, the rules they cover, the inputs and what
+decide() returned). Change ONLY the code paths of the failing rules; every other line must stay exactly as it is,
+because the checks that pass now must keep passing. Re-read the failing rules in the mold (boundaries, rounding,
+which parameter, which rules to cite, frame_dates conventions) before you edit.
+Reply with one or more edit blocks, nothing else:
+=== EDIT: rules.py ===
+<<<<<<< SEARCH
+exact lines copied from the current rules.py (enough to be unique)
+=======
+the replacement lines
+>>>>>>> REPLACE
+=== END ===
+SEARCH text must match the current file exactly, including indentation. To change config.json (a parameter value),
+send its whole file as === FILE: config.json === ... === END ===."""
+
+EDIT_BLOCK = re.compile(r"<<<<<<< SEARCH\n(.*?)\n=======\n(.*?)\n?>>>>>>> REPLACE", re.S)
+
+
+def apply_edits(src: str, text: str) -> tuple[str, int, list[str]]:
+    """Apply SEARCH/REPLACE blocks to src. Returns (new source, blocks applied, blocks that did not match).
+    A block must match exactly once; as a fallback, lines are compared without trailing spaces."""
+    applied, failed = 0, []
+    for search, replace in EDIT_BLOCK.findall(text):
+        if src.count(search) == 1:
+            src = src.replace(search, replace, 1)
+            applied += 1
+            continue
+        lines, want = src.split("\n"), [l.rstrip() for l in search.split("\n")]
+        hits = [i for i in range(len(lines) - len(want) + 1)
+                if [l.rstrip() for l in lines[i:i + len(want)]] == want]
+        if len(hits) == 1:
+            i = hits[0]
+            src = "\n".join(lines[:i] + replace.split("\n") + lines[i + len(want):])
+            applied += 1
+        else:
+            failed.append(search[:200])
+    return src, applied, failed
 
 
 # ------------------------------------------------------------------ stages
@@ -396,6 +437,35 @@ class BuildLoop:
         self._ledger(ctx, "implement", "builder", usage, t0, "ok" if written else "no files",
                      notes=f"wrote {written}" + (" (retry with feedback)" if feedback else ""))
         return usage
+
+    async def repair(self, ctx: dict, mold: dict, repo: Path, feedback: str) -> bool:
+        """A targeted repair of rules.py: edit blocks for the failing rules only (role "repair", which defaults to
+        the builder's model). One model call instead of the two a full build takes; handler.py is untouched
+        because the checks only exercise decide(). Returns False when no edit applied (caller rebuilds fully)."""
+        import time
+        t0 = time.time()
+        spec = self.facts_spec(ctx["pid"], mold)
+        visible = {k: mold.get(k) for k in ("rules", "parameters", "facts_schema", "decision_schema", "clarifications")}
+        cur = (repo / "rules.py").read_text(encoding="utf-8")
+        user = ("MOLD:\n" + json.dumps(visible, indent=1) + "\n\nFACTS SPEC:\n" + json.dumps(spec) +
+                "\n\nCURRENT rules.py:\n" + cur + "\n\nBUG REPORT:\n" + feedback)
+        text, usage = await self.llm.chat("repair", REPAIR, user)
+        new, applied, failed = apply_edits(cur, text)
+        files = parse_files(text)
+        if not applied and "rules.py" in files:  # the model sent a whole file instead
+            new, applied = files["rules.py"], 1
+        ok = applied > 0 and _compiles(new)
+        if ok:
+            (repo / "rules.py").write_text(new, encoding="utf-8")
+        if "config.json" in files:
+            try:
+                json.loads(files["config.json"])
+                (repo / "config.json").write_text(files["config.json"], encoding="utf-8")
+            except ValueError:
+                pass
+        self._ledger(ctx, "implement", "repair", usage, t0, "ok" if ok else "no edit applied",
+                     notes=f"{applied} edits applied, {len(failed)} did not match")
+        return ok
 
     def smoke(self, repo: Path) -> str:
         """The builder's own check: the frame imports and config parses. Returns '' or the error."""

@@ -360,9 +360,16 @@ class OrderPipeline:
             if best["commit"] and n > 1:
                 # Patch the best attempt so far, never a worse one (stops regressions between attempts).
                 git(repo, "checkout", best["commit"], "--", ".")
-            self._set(oid, "building", "implement", f"builder attempt {n}: calling builder")
             t_b = time.time()
-            await loop.implement(ctx, mold, tools, repo, feedback)
+            repaired = False
+            if n > 1 and best["commit"] and feedback.startswith("These checks failed"):
+                # Targeted repair of the best attempt: only the failing rules' code changes (one model call).
+                self._set(oid, "building", "implement", f"builder attempt {n}: repairing "
+                          f"{len(best['failing'] or [])} failing checks")
+                repaired = await loop.repair(ctx, mold, repo, feedback)
+            if not repaired:
+                self._set(oid, "building", "implement", f"builder attempt {n}: calling builder")
+                await loop.implement(ctx, mold, tools, repo, feedback)
             self._set(oid, "building", "implement", f"builder attempt {n}: code written in {time.time() - t_b:.0f}s; "
                                                     "running checks")
             git(repo, "add", "-A")
