@@ -29,7 +29,7 @@ from pathlib import Path
 from typing import Any
 
 from . import discovery, modelcfg
-from .build_loop import BuildLoop, mutation_run
+from .build_loop import BuildLoop, lint_checks, mutation_run
 from .llm import LLM
 from .deploy import Deployer
 from .fsutil import rmtree_force
@@ -350,7 +350,8 @@ class OrderPipeline:
 
     async def _implement_until_green(self, ctx: dict, loop: BuildLoop, mold: dict, tools: list[dict], repo: Path,
                                      suite: Path, issue: str, version: str, attempts: int = 6,
-                                     people: list[dict] | None = None, ask_person=None) -> str:
+                                     people: list[dict] | None = None, ask_person=None,
+                                     repair_first: bool = False) -> str:
         """Builder attempts until the examiner's checks pass.
 
         Builder feedback: failing test names plus the text of the rules they cover (never expected values).
@@ -364,7 +365,37 @@ class OrderPipeline:
         reviewed: set[str] = set()
         commit = git(repo, "rev-parse", "HEAD")
         best: dict[str, Any] = {"passed": -1, "commit": None, "failing": None, "attempt": 0}
+
+        def make_feedback(failing: list[str]) -> str:
+            ids = sorted({m for f in failing for m in re.findall(r"test_(R\d+)", f)})
+            clar = [c for c in mold.get("clarifications", [])]
+            return ("These checks failed (names only): " + ", ".join(failing[:30]) +
+                        "\nRules they cover:\n" + "\n".join(f"{i}: {rules_by_id.get(i, '?')}" for i in ids) +
+                        ("\nClient clarifications:\n" + json.dumps(clar) if clar else "") +
+                        # What the code returned for which input (a bug report; the expected values stay hidden).
+                        ("\nInputs in failing checks and what your decide() returned (these returns are wrong for "
+                         "the rule named in the check):\n" + json.dumps(best.get("calls") or {}, default=str)[:6000]
+                         if best.get("calls") else "") +
+                        (("\nSeveral failing inputs were answered as 'missing information' although every "
+                          "required field in FACTS SPEC is present: use only frame_facts.missing_required(facts) for "
+                          "that rule and treat every other field as optional. For approval events, recompute the "
+                          "amount from the request facts they carry.")
+                         if "missing" in json.dumps(best.get("calls") or {}, default=str).lower() else "") +
+                        "\nRe-read those rules in the mold, including boundaries (inclusive/exclusive), rounding and "
+                        "which parameter applies. Change only what those rules need: every other check passes now.")
+
         deadline = time.time() + float(os.environ.get("HARNESS_BUILD_DEADLINE_S", "900"))
+        if repair_first:  # replays: judge the current commit first, so attempt 1 repairs it instead of rewriting
+            probe = self.deployer.export_commit(repo, commit, pid, f"{version}-try0")
+            res = await asyncio.to_thread(run_gate, self.records, pid, f"{version}-try0", probe, suite, 1)
+            if res["passed"]:
+                return commit
+            runs0 = res.get("runs") if isinstance(res.get("runs"), list) else []
+            best.update({"passed": min((r["passed"] for r in runs0), default=0), "commit": commit, "attempt": 0,
+                         "failing": sorted({f.split("::")[-1] for r in runs0 for f in r.get("failures", [])}),
+                         "calls": {k: v for r in runs0 for k, v in r.get("calls", {}).items()}})
+            feedback = make_feedback(best["failing"])
+
         for n in range(1, attempts + 1):
             if n > 1 and time.time() > deadline and best["commit"]:
                 self.records.stage(product_id=pid, order_id=oid, run_id=run_id, stage="implement", harness="harness",
@@ -376,7 +407,7 @@ class OrderPipeline:
                 git(repo, "checkout", best["commit"], "--", ".")
             t_b = time.time()
             repaired = False
-            if n > 1 and best["commit"] and feedback.startswith("These checks failed"):
+            if best["commit"] and feedback.startswith("These checks failed"):
                 # Targeted repair of the best attempt: only the failing rules' code changes (one model call).
                 self._set(oid, "building", "implement", f"builder attempt {n}: repairing "
                           f"{len(best['failing'] or [])} failing checks")
@@ -423,7 +454,9 @@ class OrderPipeline:
                     fail_count[f] = fail_count.get(f, 0) + 1
                 # A test failed in two attempts (also when the builder flip-flops between two tests of one rule):
                 # the examiner reviews the tests against the mold, may ask the client, and may fix or drop tests.
-                suspects = sorted(f for f in failing if fail_count[f] >= 2 and f not in reviewed)
+                # ...or at once when the check itself breaks a frame convention (found without a model).
+                linted = set(lint_checks({k: v for r in res.get("runs", []) for k, v in r.get("calls", {}).items()}))
+                suspects = sorted(f for f in failing if (fail_count[f] >= 2 or f in linted) and f not in reviewed)
                 if suspects and disputes < 3:
                     disputes += 1
                     rule_ids = {m for f in suspects for m in re.findall(r"test_(R\d+)", f)}
@@ -446,22 +479,7 @@ class OrderPipeline:
                         continue  # re-run the gate on the same commit with the corrected checks
                 break
             failing = best["failing"] if best["failing"] is not None else failing  # feedback for the version we patch
-            ids = sorted({m for f in failing for m in re.findall(r"test_(R\d+)", f)})
-            clar = [c for c in mold.get("clarifications", [])]
-            feedback = ("These checks failed (names only): " + ", ".join(failing[:30]) +
-                        "\nRules they cover:\n" + "\n".join(f"{i}: {rules_by_id.get(i, '?')}" for i in ids) +
-                        ("\nClient clarifications:\n" + json.dumps(clar) if clar else "") +
-                        # What the code returned for which input (a bug report; the expected values stay hidden).
-                        ("\nInputs in failing checks and what your decide() returned (these returns are wrong for "
-                         "the rule named in the check):\n" + json.dumps(best.get("calls") or {}, default=str)[:6000]
-                         if best.get("calls") else "") +
-                        (("\nSeveral failing inputs were answered as 'missing information' although every "
-                          "required field in FACTS SPEC is present: use only frame_facts.missing_required(facts) for "
-                          "that rule and treat every other field as optional. For approval events, recompute the "
-                          "amount from the request facts they carry.")
-                         if "missing" in json.dumps(best.get("calls") or {}, default=str).lower() else "") +
-                        "\nRe-read those rules in the mold, including boundaries (inclusive/exclusive), rounding and "
-                        "which parameter applies. Change only what those rules need: every other check passes now.")
+            feedback = make_feedback(failing)
         if best["commit"] and best["commit"] != commit:
             git(repo, "checkout", best["commit"], "--", ".")
             git(repo, "commit", "--allow-empty", "-m", f"{version}: release candidate = builder attempt {best['attempt']} "

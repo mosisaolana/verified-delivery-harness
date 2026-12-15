@@ -178,7 +178,8 @@ interface, and the world's tool list with input schemas. Write three files:
    money; when facts.get("previous_decision") is set and differs from facts["decision"], it is a contradiction:
    follow the mold (usually escalate), never a duplicate. decide() keeps no state of its own and never parses
    free text: numbers from the customer's message arrive as their own facts (the handler reads them with ctx.read).
-   Dates in the decision are "YYYY-MM-DD" strings (dates.iso).
+   Dates in the decision are "YYYY-MM-DD" strings (dates.iso). 0 is a value, not a missing field: test
+   `facts.get(x) is None`, never `not facts.get(x)` (0 closed days means a $0 refund, i.e. the no-money outcome).
    "Missing information" rules: use ONLY `from frame_facts import missing_required` (missing_required(facts) ->
    list of required fields of facts["kind"] that are absent); never write your own required-field list. The
    shared list is FACTS SPEC below; fields not in it are optional, so default them sensibly.
@@ -217,6 +218,11 @@ FACTS SPEC, the current rules.py and a bug report (failing check names, the rule
 decide() returned). Change ONLY the code paths of the failing rules; every other line must stay exactly as it is,
 because the checks that pass now must keep passing. Re-read the failing rules in the mold (boundaries, rounding,
 which parameter, which rules to cite, frame_dates conventions) before you edit.
+Frame conventions the fix must follow: date rules use ONLY frame_dates (dates.within_months(start, now, N) is
+False at exactly N months; dates.within_days includes day N); 0 is a value (test `is None`), and a computed amount
+of 0 gives the no-money outcome; facts.get("already_processed") -> duplicate no-op; facts.get("previous_decision")
+different from facts["decision"] -> contradiction (not a duplicate); numbers come from their own fact fields,
+never from free text; cite every rule that decided the action, amount or date.
 Reply with one or more edit blocks, nothing else:
 === EDIT: rules.py ===
 <<<<<<< SEARCH
@@ -340,6 +346,7 @@ class BuildLoop:
 
     async def dispute(self, ctx: dict, mold: dict, suite: Path, failing: list[str], assertions: list[str],
                       people: list[dict] | None = None, calls: dict | None = None) -> list[dict]:
+        lint = lint_checks({k: v for k, v in (calls or {}).items() if k in set(failing)})
         """The examiner re-reads tests the builder keeps failing. The builder never sees this exchange."""
         import time
         t0 = time.time()
@@ -351,6 +358,9 @@ class BuildLoop:
                 "\n\nFAILING TESTS: " + ", ".join(failing) +
                 "\n\nFAILING CALLS (exact input facts each failing test passed, and what the code returned):\n" +
                 json.dumps({k: v for k, v in (calls or {}).items() if k in set(failing)}, default=str)[:12000] +
+                ("\n\nCONVENTION BREAKS FOUND IN YOUR CHECKS (mandatory: verdict \"fix\" and rewrite them; add any "
+                 "new fact field to the facts of every check of that rule):\n" + json.dumps(lint, indent=1)
+                 if lint else "") +
                 "\n\nASSERTION LINES:\n" + "\n".join(assertions) + "\n\nCURRENT TEST FILE:\n" + test_file.read_text())
         text, usage = await self.llm.chat("examiner", EXAMINER_DISPUTE, user)
         head = text.split("=== FILE:")[0].strip() or "{}"
@@ -530,6 +540,38 @@ def decide(facts, config):
             f.write(json.dumps({"test": test, "facts": facts, "returned": out}, default=str) + "\\n")
     return out
 '''
+
+
+NUM_IN_TEXT = re.compile(r"\b(\d+(?:\.\d+)?)\s*(month|day|week|year|hour|visit|class|session)s?\b", re.I)
+TEXT_KEYS = re.compile(r"text|message|body|subject|note|comment", re.I)
+
+
+def lint_checks(calls: dict[str, list]) -> dict[str, list[str]]:
+    """Convention breaks in the examiner's own check inputs, found without a model (they make a check unpassable
+    or contradict the frame's conventions). {test: [issue, ...]}. The dispute must fix these."""
+    out: dict[str, list[str]] = {}
+    for test, cs in (calls or {}).items():
+        for c in cs:
+            f = c.get("facts") if isinstance(c, dict) else None
+            if not isinstance(f, dict):
+                continue
+            issues = out.setdefault(test, [])
+            if "contradict" in test.lower() and f.get("already_processed") is True:
+                issues.append("contradiction check sends already_processed: true; a different decision for the same "
+                              "approval must send previous_decision: <earlier decision> and already_processed: false")
+            values = {str(v) for k, v in f.items() if not (isinstance(k, str) and TEXT_KEYS.search(k))}
+            for k, v in f.items():
+                if isinstance(k, str) and TEXT_KEYS.search(k) and isinstance(v, str):
+                    for num, unit in NUM_IN_TEXT.findall(v):
+                        n = num.rstrip("0").rstrip(".") if "." in num else num
+                        if n not in values and num not in values and f"{n}.0" not in values:
+                            issues.append(f'"{num} {unit}" appears only in free text {k!r}; decide() never reads '
+                                          f"text, so pass it as its own fact field (e.g. requested_{unit}s: {n})")
+            if not issues:
+                out.pop(test)
+            else:
+                out[test] = sorted(set(issues))
+    return out
 
 
 GROUP_FIELDS = ("intent", "request_type", "type", "category", "job")

@@ -103,7 +103,7 @@ async def main() -> None:
           "and when its checks finish.", flush=True)
     t0 = time.time()
     commit = await pipe._implement_until_green(ctx, BuildLoop(llm, records, work), mold, tools, repo, suite,
-                                               "replay", "replay", attempts=a.attempts)
+                                               "replay", "replay", attempts=a.attempts, repair_first=True)
     print(f"\nbest commit {commit[:8]} after {time.time() - t0:.0f}s. Now: python scripts/rebuild.py --gate-only")
 
 
