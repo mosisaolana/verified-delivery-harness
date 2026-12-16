@@ -20,6 +20,7 @@ Three guarantees, each with its mechanism:
 from __future__ import annotations
 
 import asyncio
+import time
 import json
 import logging
 from typing import Any
@@ -90,13 +91,15 @@ class TrafficChannel:
 
         fut = asyncio.get_running_loop().create_future()
         self._inflight[request_id] = fut
+        t0 = time.monotonic()
         try:
             result = await self._serve(args)
             self.store.finish_delivery(request_id, result["status"], result["served_by_version"],
                                        result["summary"])
             if self.on_answer:
                 sent = args.get("_sent_id", request_id)  # the log shows the id Sim Hours sent
-                self.on_answer({**result, "request_id": sent}, {**args, "request_id": sent}, run_id)
+                self.on_answer({**result, "request_id": sent, "seconds": round(time.monotonic() - t0, 3)},
+                               {**args, "request_id": sent}, run_id)
             fut.set_result(result)
             return result
         except BaseException as e:  # noqa: BLE001 - make sure waiters are released

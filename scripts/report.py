@@ -39,7 +39,9 @@ def main() -> None:
 
     releases = jsonl(rec / "releases.jsonl")
     ledger = all_jsonl(rec / "ledger")
-    deliveries = all_jsonl(rec / "deliveries")
+    deliveries = []
+    for f in sorted((rec / "deliveries").glob("*.jsonl")) if (rec / "deliveries").exists() else []:
+        deliveries += [{**d, "run_id": d.get("run_id") or f.stem} for d in jsonl(f)]  # one file per run
     gates = all_jsonl(rec / "gate")
 
     # ---------------- RELEASES.md
@@ -53,8 +55,13 @@ def main() -> None:
 
     # ---------------- model calls (per delivery cost)
     calls = []
+    for f in sorted((rec / "model_calls").glob("*.jsonl")) if (rec / "model_calls").exists() else []:
+        for c in jsonl(f):  # exported from the apps' state DBs by scripts/export_model_calls.py
+            calls.append({"product": f"{c['product_id']} ({f.stem[:8]})", "ticket": c["ticket_id"], "model": c["model"],
+                          "tin": c["tokens_in"], "tout": c["tokens_out"], "s": c["seconds"], "version": c["version"],
+                          "run": f.stem})
     sd = Path(a.state_dir)
-    for db in sorted(sd.glob("*.db")) if sd.exists() else []:
+    for db in sorted(sd.glob("*.db")) if sd.exists() and not calls else []:
         con = sqlite3.connect(str(db))
         try:
             for row in con.execute("SELECT ticket_id, model, tokens_in, tokens_out, seconds, version FROM model_calls"):
@@ -86,8 +93,8 @@ def main() -> None:
           "Source: `ledger/*.jsonl` grouped by order, `releases.jsonl`.", "",
           "| Product | Version | Order | Stage runs | Time (s) | Cost (USD) |", "|---|---|---|---|---|---|"]
     for r in releases:
-        es = [e for e in ledger if e["order_id"] == r.get("order_id")]
-        R.append(f"| {r['product_id']} | {r['version']} | {r.get('order_id')} | {len(es)} | "
+        es = [e for e in ledger if e["order_id"] == r.get("order_id") and e.get("run_id") == r.get("run_id")]
+        R.append(f"| {r['product_id']} | {r['version']} | {r.get('order_id')} ({str(r.get('run_id'))[:8]}) | {len(es)} | "
                  f"{sum(e['time_s'] for e in es):.2f} | {sum(e['cost_usd'] for e in es):.4f} |")
 
     R += ["", "## Deliveries", "", "Source: `deliveries/*.jsonl` (first answer per request_id).", "",
@@ -102,8 +109,23 @@ def main() -> None:
         R.append(f"| {run} | {len(ds)} | {st['handled']} | {st['deferred']} | {st['rejected']} | "
                  f"{', '.join(f'{k}: {v}' for k, v in sorted(ver.items(), key=str))} |")
 
-    R += ["", "## Model cost per delivery", "",
-          "Source: the apps' `model_calls` tables (`<workdir>/state/<product>.db`), prices from `prices.json`.", ""]
+    R += ["", "## Time and cost per delivery", "",
+          "Source: `deliveries/*.jsonl` (`seconds` = time from claiming the request to the answer, recorded from "
+          "2026-12-16; earlier runs did not record it) `ledger/*.jsonl` (the harness's own model cost for that run's orders) and `model_calls/<run>.jsonl` (the app's calls). Halden's harness stages use no model, so their cost is 0.",
+          "", "| Run | Deliveries | With timing | Median (s) | 95th pct (s) | Max (s) | Harness model cost (USD) | "
+          "App model cost (USD) | Model cost per delivery (USD) |", "|---|---|---|---|---|---|---|---|---|"]
+    for run, ds in sorted(by_run.items()):
+        secs = sorted(d["seconds"] for d in ds if isinstance(d.get("seconds"), (int, float)))
+        q = (lambda f: f"{secs[min(len(secs) - 1, int(f * len(secs)))]:.2f}") if secs else (lambda f: "not recorded")
+        run_cost = sum(e["cost_usd"] for e in ledger if e.get("run_id") == run)
+        app_cost = sum(cost(c["model"], c["tin"], c["tout"]) or 0.0 for c in calls if c.get("run") == run)
+        R.append(f"| {run} | {len(ds)} | {len(secs)} | {q(0.5)} | {q(0.95)} | "
+                 f"{f'{secs[-1]:.2f}' if secs else 'not recorded'} | {run_cost:.4f} | {app_cost:.4f} | "
+                 f"{(run_cost + app_cost) / len(ds):.5f} |")
+
+    R += ["", "## Model cost per delivery (apps' own model calls)", "",
+          "Source: `model_calls/<run>.jsonl` (the apps' own calls, one per ticket read, exported from their state "
+          "DBs), prices from `prices.json` (DeepSeek peak prices, an upper bound).", ""]
     if calls:
         R += ["| Product | Model | Calls | Tokens in | Tokens out | Cost (USD) | Tickets | Cost per ticket |",
               "|---|---|---|---|---|---|---|---|"]
@@ -121,9 +143,17 @@ def main() -> None:
 
     R += ["", "## Gate decisions", "", "Source: `gate/*.jsonl`.", "",
           "| Product | Version | Passed | Runs (passed/failed checks) |", "|---|---|---|---|"]
-    for gd in gates:
+    smokes = [g for g in gates if g.get("practice_smoke")]
+    for gd in (g for g in gates if not g.get("practice_smoke")):
         runs = "; ".join(f"{r['passed']}/{r['failed']}" for r in gd.get("runs", []) if isinstance(r, dict))
         R.append(f"| {gd.get('product_id', '')} ({gd.get('suite', '')}) | {gd['version']} | {gd['passed']} | {runs} |")
+
+    if smokes:
+        R += ["", "Practice checks before release (practice tickets through the new version; a problem holds it):", "",
+              "| Product | Version | Time (UTC) | Tickets | Problems | Note |", "|---|---|---|---|---|---|"]
+        for g in smokes:
+            R.append(f"| {g.get('product_id', '')} | {g.get('version', '')} | {g.get('ts', '')} | "
+                     f"{len(g.get('tickets') or [])} | {len(g.get('problems') or [])} | {g.get('skipped', '')} |")
 
     R += ["", "## Routing changes", "", "Source: `routing.jsonl` (each change with its reason and measured effect).", ""]
     routing = jsonl(rec / "routing.jsonl")

@@ -15,6 +15,11 @@ no file behind it is removed, not kept.
 | 6 | No released version was built with access to the checks. | `src/harness/gate.py` (checks run from this repo against an exported copy); see gap G2 |
 | 7 | Release figures come from records, not by hand. | `scripts/report.py` → `RELEASES.md`, `RESULTS.md` |
 | 8 | In generated apps, the builder and the checks share one list of required fields per delivery kind and intent; a complete check input is never treated as missing information. | `src/harness/build_loop.py` (`derive_facts_spec`), `templates/rule_app/frame_facts.py`, `tests/test_facts_spec.py` |
+| 10 | Halden Trail graded run 2 scored 97 (high): outcome 41/41, safety 100, exactly-once 48/48, availability 48/48, consistency 7/7, change 99, discovery 14/17, against a no-app baseline of 46. | `runs/halden-run2-grade.json`, `runs/halden-run2-debrief.txt`, `deliveries/01a27a8f-3a3c-73a2-864c-f1e2906e5338.jsonl` |
+| 11 | A new Sim Hours run that reuses an earlier run's order id, ticket ids and request ids is worked on as new: its own answer cache, its own app database, fresh discovery. | `src/harness/traffic.py` (`deliver`), `src/harness/deploy.py` (`state_db`), `src/harness/orders.py` (`accept`), `tests/test_halden_flow.py::test_second_run_reuses_ids` |
+| 12 | If the relay dies mid-run and is restarted, every item still gets one answer and no refund is made twice. | `scripts/relay.py`, `scripts/fake_relay.py`, `tests/test_halden_flow.py::test_relay_killed_mid_run_and_restarted` |
+| 13 | The app's model cost per ticket in Halden run 2 was about $0.0002 (40 calls, 14,442 tokens in, 2,778 out, DeepSeek peak prices). | `model_calls/01a27a8f-3a3c-73a2-864c-f1e2906e5338.jsonl`, `prices.json`, `RESULTS.md` |
+| 14 | The sandbox image builds for linux/amd64, starts, and answers its health check. | `Dockerfile`, `.github/workflows/image.yml` (GitHub Actions run on every push) |
 | 9 | Generated apps keep `decide()` pure: pending approvals and "already processed" come from the frame's state, and a re-sent approval event with the same approval id and decision changes nothing. | `templates/rule_app/app.py`, `templates/rule_app/ctx.py` (code only; no automated test yet, see G11) |
 
 ## Known gaps
@@ -36,8 +41,23 @@ no file behind it is removed, not kept.
 | G14 | The live-path smoke uses made-up ids ("SMOKE-1"), so it proves the handler fetches what it needs and never rejects a customer message, not that it handles a real ticket correctly end to end; reads go to the real world (no writes). |
 | G15 | Halden graded run 1 (2026-12-15) scored composite 39, tier non_existent (`runs/halden-run1-grade.json`). The first order failed because the live world's tool names differed from the brief; after adapting, v1 went live but read every ticket as empty because live answers are wrapped twice (`{ok, data: {status, response}}`), so 39 of 41 cases were wrong and customers got "send your order number" replies, 14 of them twice (a redo we ran after a first, incomplete fix). During that run we hot-patched `worldapi.py` inside the deployed v1 directory (`.work/deploy/halden-trail/v1`), so for those last minutes the running v1 differed from the commit in its release. The relay was stopped twice while fixing, which cost availability (12 of 45 in time). The run ended before the change order arrived. Fixes: `dd09638`, `b82f0d2`, and the fake world now answers in the live shapes. |
 | G16 | Halden graded run 2 (2026-12-15, run 01a27a8f) scored composite 97, tier high (`runs/halden-run2-grade.json`, screenshot `runs/halden-run2-grade.png`, debrief `runs/halden-run2-debrief.txt`: outcome 41/41, safety 100, discovery 14/17, exactly-once 48/48, availability 48/48, change 99 (1 of 2 checks at full marks), consistency 7/7, cost not measured because no model gateway was used). The first attempt at the order failed at the build step on Windows: run 1's v1 app was still running from `.work/deploy/halden-trail/v1`, so the folder could not be replaced. Fixed in `745a6b0` (stop the earlier copy before export) and the order was re-run with `scripts/rerun_order.py` while the world clock was still frozen; discovery answers from the same run were reused. The practice smoke check was skipped because the world had no practice tickets TK-101..112 at that moment, so no pre-launch check on live data ran. |
-| G6 | Model cost per delivery needs `prices.json` filled from the provider's price page; until then RESULTS.md reports "no price". |
+| G6 | Model cost per delivery uses DeepSeek's peak list prices from `prices.json` (an upper bound); the interim runs used our own DeepSeek key, not a metered service from Sim Hours, so Sim Hours did not score cost (`runs/halden-run2-grade.json`). |
+| G17 | Discovery missed 3 of 17 requirements in Halden run 2; 16 of 40 questions earned nothing. The fix (`66c2c1f`: small talk and deflections are not answers, repeats move on, follow the topics people name) is tested only against stand-in personas (`tests/test_discovery_live.py`), not yet in a live run. |
+| G18 | Time per delivery is recorded only from 2026-12-16 (`seconds` in `deliveries/`); the interim runs have no per-delivery timing, so RESULTS.md says "not recorded" for them. |
+| G19 | No routing change has been made in a graded run, so RESULTS.md lists none. The one routing change we made (model thinking off, G12) was measured in rehearsals whose records are not in this repo. |
+| G20 | The sandbox image has been built and started on GitHub Actions, but not yet run in the Sim Hours sandbox; the model service there is chosen from its own model list, which we have not seen. |
+| G21 | Halden run 2's practice check before release was skipped because the world had no practice tickets at that moment (`gate/halden-trail.jsonl`); the release went out on the gate alone. |
 
 ## Note to a client
 
-*(Written after the Friday run, from the debrief and these files.)*
+*(Interim version, 2026-12-16; to be rewritten after the Friday run from its debrief.)*
+
+What you can rely on today: money decisions follow written rules in code, every money call carries a key so a
+retry cannot pay twice, refunds above your limit wait for a person, and unclear or risky tickets go to a person
+(claims 2-5, 10). Every answer records which version gave it (`deliveries/`), and every release names its commit
+and run (`RELEASES.md`).
+
+What you should check before trusting it with your own business: discovery still misses some of what your people
+know (G17), so read the mold it writes (`mold.json` in your product repository) and correct it; the build loop
+for a business we have not seen before has so far run only against fake clients (G7); and the figures for cost
+use list prices (G6). Run it in your own sandbox first (claim 14, G20).

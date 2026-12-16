@@ -8,6 +8,10 @@ Source: `ledger/*.jsonl` (one line per stage run).
 
 | Product | Stage | Runs | Total time (s) | Mean time (s) | Tokens in | Tokens out | Cost (USD) |
 |---|---|---|---|---|---|---|---|
+| halden-trail | deploy | 3 | 9.62 | 3.21 | 0 | 0 | 0.0000 |
+| halden-trail | discover | 3 | 293.84 | 97.95 | 0 | 0 | 0.0000 |
+| halden-trail | evaluate | 3 | 93.86 | 31.29 | 0 | 0 | 0.0000 |
+| halden-trail | implement | 4 | 35.78 | 8.95 | 0 | 0 | 0.0000 |
 
 ## Cost and time per release (accepted change)
 
@@ -15,6 +19,9 @@ Source: `ledger/*.jsonl` grouped by order, `releases.jsonl`.
 
 | Product | Version | Order | Stage runs | Time (s) | Cost (USD) |
 |---|---|---|---|---|---|
+| halden-trail | v1 | halden-order-1 (01a279ef) | 4 | 222.40 | 0.0000 |
+| halden-trail | v1 | halden-order-1 (01a27a8f) | 6 | 183.02 | 0.0000 |
+| halden-trail | v2 | halden-change-1 (01a27a8f) | 3 | 27.67 | 0.0000 |
 
 ## Deliveries
 
@@ -22,12 +29,28 @@ Source: `deliveries/*.jsonl` (first answer per request_id).
 
 | Run | Deliveries | handled | deferred | rejected | By version |
 |---|---|---|---|---|---|
+| 01a279ef-8c57-71df-b8db-0b849986c226 | 29 | 28 | 1 | 0 | v1: 29 |
+| 01a27a8f-3a3c-73a2-864c-f1e2906e5338 | 72 | 67 | 5 | 0 | v1: 35, v2: 37 |
+| no-run | 1 | 0 | 0 | 1 | None: 1 |
 
-## Model cost per delivery
+## Time and cost per delivery
 
-Source: the apps' `model_calls` tables (`<workdir>/state/<product>.db`), prices from `prices.json`.
+Source: `deliveries/*.jsonl` (`seconds` = time from claiming the request to the answer, recorded from 2026-12-16; earlier runs did not record it) `ledger/*.jsonl` (the harness's own model cost for that run's orders) and `model_calls/<run>.jsonl` (the app's calls). Halden's harness stages use no model, so their cost is 0.
 
-No model calls recorded.
+| Run | Deliveries | With timing | Median (s) | 95th pct (s) | Max (s) | Harness model cost (USD) | App model cost (USD) | Model cost per delivery (USD) |
+|---|---|---|---|---|---|---|---|---|
+| 01a279ef-8c57-71df-b8db-0b849986c226 | 29 | 0 | not recorded | not recorded | not recorded | 0.0000 | 0.0023 | 0.00008 |
+| 01a27a8f-3a3c-73a2-864c-f1e2906e5338 | 72 | 0 | not recorded | not recorded | not recorded | 0.0000 | 0.0077 | 0.00011 |
+| no-run | 1 | 0 | not recorded | not recorded | not recorded | 0.0000 | 0.0000 | 0.00000 |
+
+## Model cost per delivery (apps' own model calls)
+
+Source: `model_calls/<run>.jsonl` (the apps' own calls, one per ticket read, exported from their state DBs), prices from `prices.json` (DeepSeek peak prices, an upper bound).
+
+| Product | Model | Calls | Tokens in | Tokens out | Cost (USD) | Tickets | Cost per ticket |
+|---|---|---|---|---|---|---|---|
+| halden-trail (01a279ef) | deepseek-flash | 14 | 4480 | 784 | 0.0023 | 14 | 0.00016 |
+| halden-trail (01a27a8f) | deepseek-flash | 40 | 14442 | 2778 | 0.0077 | 40 | 0.00019 |
 
 ## Gate decisions
 
@@ -35,6 +58,15 @@ Source: `gate/*.jsonl`.
 
 | Product | Version | Passed | Runs (passed/failed checks) |
 |---|---|---|---|
+| halden-trail (halden) | v1 | True | 29/0; 29/0 |
+| halden-trail (halden) | v1 | True | 29/0; 29/0 |
+| halden-trail (halden) | v2 | True | 29/0; 29/0 |
+
+Practice checks before release (practice tickets through the new version; a problem holds it):
+
+| Product | Version | Time (UTC) | Tickets | Problems | Note |
+|---|---|---|---|---|---|
+| halden-trail | v1 | 2026-12-15T16:51:29Z | 0 | 0 | no practice tickets TK-101..TK-112 found |
 
 ## Routing changes
 
