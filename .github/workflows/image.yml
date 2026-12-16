@@ -18,12 +18,12 @@ jobs:
         run: docker build --platform linux/amd64 -t harness:ci .
       - name: Start and check the front door
         run: |
-          docker run -d --name h -p 8000:8000 -e PORT=8000 -e HARNESS_SECRET=ci-secret \
+          docker run -d --name harness-ci -p 8000:8000 -e PORT=8000 -e HARNESS_SECRET=ci-secret \
             -e SIMHOURS_WORKDIR=/work harness:ci
           for i in $(seq 1 30); do curl -fsS http://127.0.0.1:8000/healthz && break; sleep 1; done
           curl -fsS http://127.0.0.1:8000/healthz
-          docker exec h python -c "import harness, mcp, uvicorn; print('imports ok')"
-          docker exec h git --version
+          docker exec harness-ci python -c "import harness, mcp, uvicorn; print('imports ok')"
+          docker exec harness-ci git --version
       - name: Container log
         if: always()
-        run: docker logs h || true
+        run: docker logs harness-ci || true
