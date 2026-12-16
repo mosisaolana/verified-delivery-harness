@@ -89,6 +89,7 @@ REFUND_DESK_TOPICS: list[tuple[str, tuple[str, ...]]] = [
     ("Can final-sale items be returned?", ("support", "finance")),
     ("Who pays return shipping, is there a label fee, and is the original shipping fee refunded?", ("finance", "support")),
     ("If part of an order was already refunded or credited, how much can still go back?", ("finance", "support")),
+    ("How are repeat refunds handled: the same customer or the same order asking again?", ("finance", "support")),
     ("What if an item comes back without parts or accessories it was sold with?", ("support", "finance")),
     ("How are gifts handled when the recipient returns them?", ("support", "head")),
     ("What do we do when the customer gives no order number or the email does not match an order?",
@@ -108,14 +109,40 @@ REFUND_DESK_TOPICS: list[tuple[str, tuple[str, ...]]] = [
 ]
 
 
+FILLER = re.compile(r"^\s*at \d{1,2}:\d{2}\s*:", re.I)  # "At 09:00: Return requests went up..." (small talk)
+DEFLECT = re.compile(r"\bask me (?:about|for)\s+(.+?)(?:\s+and I'll\b|[.!]|$)", re.I)
+
+
 def _concrete(ans: str) -> bool:
-    """True when an answer carries something usable: a rule tag, a number, an amount or a named channel."""
-    if not ans or ans.startswith("[no answer"):
+    """True when an answer carries something usable: a rule tag, a number, an amount or a named channel.
+    Small talk stamped with a time ("At 09:00: ...") and deflections ("Ask me about ...") are not answers:
+    the live personas give them when a question matches none of their topics (Halden run 2 debrief)."""
+    if not ans or ans.startswith("[no answer") or FILLER.match(ans) or DEFLECT.search(ans):
         return False
     if re.search(r"\bR\d{1,2}\b|\d|#[\w-]+|\$", ans):
         return True
     low = ans.lower()
     return len(ans) > 60 and not any(w in low for w in ("not sure", "don't know", "ask ", "not my area", "no idea"))
+
+
+def deflection_topics(ans: str) -> list[str]:
+    """'Ask me about our systems, errors, approvals or retries.' -> ['our systems', 'errors', 'approvals', 'retries']"""
+    m = DEFLECT.search(ans or "")
+    if not m:
+        return []
+    parts = re.split(r",\s*|\s+(?:or|and)\s+", m.group(1))
+    return [p.strip(" .") for p in parts if p.strip(" .") and len(p) < 60]
+
+
+def _words(q: str) -> set[str]:
+    stop = {"what", "which", "should", "would", "that", "this", "does", "when", "with", "your", "will", "there",
+            "about", "exactly", "rule", "rules", "please", "have"}
+    return {re.sub(r"ies$", "y", w).rstrip("s") for w in re.findall(r"[a-z]{4,}", q.lower())} - stop
+
+
+def _similar(a: str, b: str) -> bool:
+    wa, wb = _words(a), _words(b)
+    return len(wa) >= 2 and len(wb) >= 2 and len(wa & wb) / min(len(wa), len(wb)) >= 0.75
 
 
 def _owner_order(people: list[dict], roles: tuple[str, ...]) -> list[dict]:
@@ -154,10 +181,18 @@ async def discover(world: World, records: Records, product_id: str, order_id: st
                 earlier[(e["person_id"], e["question"])] = e["answer"]
     used = len(earlier)
 
-    async def ask(person: dict, q: str) -> str | None:
+    heard: set[str] = set()  # answers already received (from anyone): a repeat earns nothing new
+    asked_by: dict[str, list[str]] = {}
+
+    said_by: dict[str, set[str]] = {}  # words in each person's answers so far
+
+    async def ask(person: dict, q: str, check_similar: bool = True) -> str | None:
         key = (person["person_id"], q)
         if key in asked_pairs:
             return None
+        if check_similar and any(_similar(q, earlier_q) for earlier_q in asked_by.get(person["person_id"], [])):
+            return None  # the same question in other words: this person would give the same answer
+        asked_by.setdefault(person["person_id"], []).append(q)
         if key in earlier:
             asked_pairs.add(key)
             ans = earlier[key]
@@ -177,14 +212,50 @@ async def discover(world: World, records: Records, product_id: str, order_id: st
         qa.append(entry)
         return ans
 
+    def new_answer(ans: str | None) -> bool:
+        """A concrete answer not heard before. Records it as heard."""
+        if ans is None or not _concrete(ans):
+            return False
+        norm = re.sub(r"\s+", " ", ans.strip().lower())
+        if norm in heard:
+            return False
+        heard.add(norm)
+        return True
+
+    follow: list[tuple[dict, str]] = []  # (person, topic) the person named in a deflection
+
+    async def ask_and_note(person: dict, q: str) -> str | None:
+        ans = await ask(person, q)
+        if ans and _concrete(ans):  # (a deflection names topics; it does not tell us about them)
+            said_by.setdefault(person["person_id"], set()).update(_words(ans))
+        for t in deflection_topics(ans or ""):
+            follow.append((person, t))
+        return ans
+
     for person in people:
         for q in person.get("suggested", []) + questions_for(person["role"]):
-            await ask(person, q)
+            new_answer(await ask_and_note(person, q))
+    done_follow = 0
+
+    async def run_follow() -> None:
+        nonlocal done_follow
+        while done_follow < len(follow):
+            person, t = follow[done_follow]
+            done_follow += 1
+            tw = _words(t)
+            if tw and tw <= said_by.get(person["person_id"], set()):
+                continue  # this person already told us about it
+            new_answer(await ask_and_note(person, f"What exactly is the rule about {t}?"))
+
+    await run_follow()  # what people say they hold is worth more than our guesses, so it goes first
     for q, roles in topics or []:
-        for i, person in enumerate(_owner_order(people, roles)[:2]):
-            ans = await ask(person, q)
-            if ans is None or _concrete(ans):
+        # The likely owner first; when the answer is small talk, a deflection or a repeat, the next person.
+        for person in _owner_order(people, roles)[:3]:
+            ans = await ask_and_note(person, q)
+            if ans is not None and new_answer(ans):
                 break
+    # The people's own pointers: "Ask me about our systems, errors, approvals or retries" names what they hold.
+    await run_follow()
     return qa
 
 

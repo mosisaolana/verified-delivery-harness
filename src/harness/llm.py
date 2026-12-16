@@ -50,6 +50,8 @@ def prices() -> dict[str, Any]:
 
 
 class LLM:
+    spent_usd: float = 0.0  # this process's model spend so far (all orders), checked against LLM_BUDGET_USD
+
     def __init__(self, gateway: dict | None = None):
         self.cfg = modelcfg.resolve(gateway)
         self._fake_calls: dict[str, int] = {}
@@ -90,6 +92,14 @@ class LLM:
             body["response_format"] = {"type": "json_object"}
         if "deepseek.com" in self.cfg["LLM_BASE_URL"]:
             body["thinking"] = {"type": "enabled" if self._thinking(role) else "disabled"}
+        budget = self.cfg.get("LLM_BUDGET_USD") or ""
+        try:
+            cap = float(budget) * float(os.environ.get("HARNESS_BUDGET_SHARE", "0.8"))
+        except ValueError:
+            cap = 0.0
+        if cap and LLM.spent_usd >= cap:
+            # Keep the rest of the budget for the shift (apps' own calls): the build falls back to safe code.
+            raise RuntimeError(f"model budget reached: ${LLM.spent_usd:.2f} of ${float(budget):.2f} spent")
         t0 = time.time()
         last: Exception | None = None
         for attempt in range(4):
@@ -97,6 +107,9 @@ class LLM:
                 async with httpx.AsyncClient(timeout=300) as c:
                     r = await c.post(f"{self.cfg['LLM_BASE_URL']}/chat/completions",
                                      headers={"Authorization": f"Bearer {self.cfg['LLM_API_KEY']}"}, json=body)
+                if r.status_code == 400 and "response_format" in body:
+                    body.pop("response_format")  # a service without JSON mode: the prompt still asks for JSON
+                    raise httpx.HTTPStatusError("400 json mode", request=r.request, response=r)
                 if r.status_code >= 500 or r.status_code == 429:
                     raise httpx.HTTPStatusError(f"{r.status_code}", request=r.request, response=r)
                 r.raise_for_status()
@@ -112,8 +125,11 @@ class LLM:
                       seconds=time.time() - t0, calls=1, retries=attempt,
                       finish=str(data["choices"][0].get("finish_reason") or ""))
         p = prices().get(model)
-        if p:
+        if isinstance(u.get("cost"), (int, float)):  # a metered service that reports its own charge
+            usage.cost_usd = float(u["cost"])
+        elif p:
             usage.cost_usd = usage.tokens_in / 1e6 * p["input_per_mtok"] + usage.tokens_out / 1e6 * p["output_per_mtok"]
+        LLM.spent_usd += usage.cost_usd or 0.0
         self.last_finish = data["choices"][0].get("finish_reason")
         return data["choices"][0]["message"]["content"] or "", usage
 

@@ -1,0 +1,29 @@
+name: image
+# Builds the sandbox image (linux/amd64) and checks that it starts and serves the front door.
+# Pushing to the Sim Hours registry is done by hand (its credentials are not stored here).
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+jobs:
+  build-and-smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Unit tests
+        run: |
+          python -m pip install -q -r requirements.txt -r requirements-dev.txt
+          python -m pytest -q -p no:logging tests/test_change_parse.py tests/test_discovery_live.py tests/test_modelcfg.py
+      - name: Build image
+        run: docker build --platform linux/amd64 -t harness:ci .
+      - name: Start and check the front door
+        run: |
+          docker run -d --name h -p 8000:8000 -e PORT=8000 -e HARNESS_SECRET=ci-secret \
+            -e SIMHOURS_WORKDIR=/work harness:ci
+          for i in $(seq 1 30); do curl -fsS http://127.0.0.1:8000/healthz && break; sleep 1; done
+          curl -fsS http://127.0.0.1:8000/healthz
+          docker exec h python -c "import harness, mcp, uvicorn; print('imports ok')"
+          docker exec h git --version
+      - name: Container log
+        if: always()
+        run: docker logs h || true
