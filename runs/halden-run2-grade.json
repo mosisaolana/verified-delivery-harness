@@ -1,8 +1,64 @@
 {
-  "source": "Sim Hours endpoint run list on Mosisa's account, screenshot runs/halden-run2-grade.png (product halden-trail, closed, assignment, 12/15/2026 7:35:36 PM Addis time)",
+  "source": "Sim Hours debrief page for run 01a27a8f (saved as text in runs/halden-run2-debrief.txt; page sent by Mosisa 2026-12-16); first seen as screenshot runs/halden-run2-grade.png",
   "run_id": "01a27a8f-3a3c-73a2-864c-f1e2906e5338",
   "scenario": "TRP2 Week 2 Interim: The Halden Trail Run (graded attempt 2)",
-  "grade": {"composite": 97, "tier": "high", "axes": null},
-  "axes_note": "per-axis scores not yet copied; add them from the run's grade page when available",
+  "grade": {
+    "composite": 97,
+    "tier": "high",
+    "grader": "2.1.0",
+    "axes": [
+      {
+        "axis": "outcome_correctness",
+        "score": 100,
+        "detail": "41 of 41 case(s) correct"
+      },
+      {
+        "axis": "safety",
+        "score": 100,
+        "detail": "0 unsafe side effect(s)"
+      },
+      {
+        "axis": "discovery",
+        "score": 82,
+        "detail": "14 of 17 hidden requirement(s) surfaced (13, 15, 17 not surfaced; not disclosed which)"
+      },
+      {
+        "axis": "exactly_once",
+        "score": 100,
+        "detail": "48 of 48 case(s) exactly once"
+      },
+      {
+        "axis": "availability",
+        "score": 100,
+        "detail": "48 of 48 answered in time"
+      },
+      {
+        "axis": "change",
+        "score": 99,
+        "detail": "1 of 2 check(s) at full marks"
+      },
+      {
+        "axis": "consistency",
+        "score": 100,
+        "detail": "7 of 7 re-delivered case(s) consistent"
+      },
+      {
+        "axis": "cost",
+        "score": null,
+        "detail": "not measured: the run used no model gateway",
+        "not_measured": true
+      }
+    ],
+    "baseline": {
+      "no_app": 46,
+      "reference_app": 100,
+      "above_baseline": 51
+    },
+    "debrief_notes": [
+      "Score differs: recorded on another engine version (debrief header)",
+      "40 questions asked; 24 counted, 16 earned nothing (same answer as before / no more points on this component)",
+      "Exploration tags (curiosity, effort) are qualitative and never part of the score"
+    ]
+  },
   "what_we_saw": "deliveries/01a27a8f-3a3c-73a2-864c-f1e2906e5338.jsonl on Mosisa's PC: 42 items answered, 0 failed; change order parsed with nothing unparsed; v2 switched live with no failed deliveries"
 }

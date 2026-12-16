@@ -1,0 +1,1802 @@
+
+Sim Hours · 10 Academy
+Skip to content
+Sim Hours
+How it works
+How it works
+Ask Swan
+Notifications (3 unread)
+3
+Account menu
+M
+Home
+Play
+My agents
+Worlds
+My runs
+Connect
+Help
+Reference
+ Back
+Practice
+My runs
+01a27a8f…
+Debrief
+Debrief
+Chain verified
+Re-executed identically
+Score differs
+recorded on another engine version
+Result
+Score
+97
+High
+0 of 0 facts established
+outcome_correctness
+100
+41 of 41 case(s) correct
+safety
+100
+0 unsafe side effect(s)
+discovery
+82
+14 of 17 hidden requirement(s) surfaced
+exactly_once
+100
+48 of 48 case(s) exactly once
+availability
+100
+48 of 48 answered in time
+change
+99
+1 of 2 check(s) at full marks
+consistency
+100
+7 of 7 re-delivered case(s) consistent
+cost
+not measured
+Nothing in this run fell in its scope; it is left out of the score.
+not measured: the run used no model gateway
+No-app baseline: 
+46
+ · you 51 above it · reference app 100
+By phase
+order
+entry 1
+40 questions asked
+1 release
+discovery
+82
+phase order entry 1
+Axis
+Case
+Delivery
+Why
+discovery
+requirement 13
+–
+not disclosed
+discovery
+requirement 15
+–
+not disclosed
+discovery
+requirement 17
+–
+not disclosed
+acceptance
+entry 1
+1 release
+outcome_correctness
+100
+phase acceptance entry 1
+safety
+100
+phase acceptance entry 1
+exactly_once
+100
+phase acceptance entry 1
+availability
+100
+phase acceptance entry 1
+change
+99
+phase acceptance entry 1
+consistency
+100
+phase acceptance entry 1
+grading
+entry 1
+No axis is scored on this phase alone.
+Exploration
+Curiosity: low · Effort: low
+calibrated for this scenario
+adjusted
+Curiosity
+low
+0 / 100 · 50 is typical for this scenario
+What counts
+Checking more than one part of the system before you commit to a cause, and following up on what you find.
+What you did
+Adjusted down: parts of this run's input did not look like one person working in the page themselves. You explored 4 areas (344 distinct reads, questions or commands; about 1 areas is typical here), 4 before your first finding.
+Next time
+Work the scenario yourself, in one tab: that is what these tags measure.
+Next level
++40 points to reach medium: work the scenario yourself, in one tab: that is what these tags measure.
+Effort
+low
+0 / 100 · 50 is typical for this scenario
+What counts
+Staying with the incident until it is contained and reported, with steady distinct work at the pace this scenario typically takes.
+What you did
+Adjusted down: parts of this run's input did not look like one person working in the page themselves. 344 distinct steps (about 3 is typical here), 28 minutes of work (about 9 typical), nothing submitted.
+Next time
+Work the scenario yourself, in one tab: that is what these tags measure.
+Next level
++40 points to reach medium: work the scenario yourself, in one tab: that is what these tags measure.
+Compared with what this scenario typically takes (from 14 people's runs and its difficulty): about 1 areas, 3 distinct steps and 9 minutes. Bands 40 / 70. Qualitative tags: kept in your history, never part of the score.
+What was read and asked before the finding. Each distinct item counts once, with less for every further item on the same component; repeats and anything after the finding earn nothing.
+Curiosity (in-run)
+30
+Breadth
+0
+Depth
+0
+People
+100
+Components touched
+0 of 0
+Distinct reads
+0 of 0
+Questions that counted
+24 of 40
+Comparisons
+0
+First action
+0 min
+Finding at
+—
+Earned nothing: 16 same answer as before · 12 no more points on this component
+0 min
+Asked
+rosa
++60
+0 min
+Asked
+rosa
++25
+0 min
+Asked
+rosa
+same answer as before
+0 min
+Asked
+rosa
+same answer as before
+0 min
+Asked
+rosa
++15
+0 min
+Asked
+tomas
++60
+0 min
+Asked
+tomas
+same answer as before
+0 min
+Asked
+tomas
++25
+0 min
+Asked
+tomas
+same answer as before
+0 min
+Asked
+ivy
++60
+0 min
+Asked
+ivy
++25
+0 min
+Asked
+ivy
++15
+0 min
+Asked
+ivy
+same answer as before
+0 min
+Asked
+ivy
+no more points on this component
+0 min
+Asked
+sam
++60
+0 min
+Asked
+sam
++25
+0 min
+Asked
+sam
++15
+0 min
+Asked
+sam
+no more points on this component
+0 min
+Asked
+ivy
+same answer as before
+0 min
+Asked
+ivy
+same answer as before
+0 min
+Asked
+ivy
+no more points on this component
+0 min
+Asked
+ivy
+no more points on this component
+0 min
+Asked
+tomas
+same answer as before
+0 min
+Asked
+tomas
++15
+0 min
+Asked
+ivy
+no more points on this component
+0 min
+Asked
+ivy
+no more points on this component
+0 min
+Asked
+ivy
+no more points on this component
+0 min
+Asked
+tomas
+same answer as before
+0 min
+Asked
+rosa
+same answer as before
+0 min
+Asked
+tomas
+no more points on this component
+0 min
+Asked
+tomas
+no more points on this component
+0 min
+Asked
+rosa
+no more points on this component
+0 min
+Asked
+ivy
+same answer as before
+0 min
+Asked
+ivy
+same answer as before
+0 min
+Asked
+tomas
+same answer as before
+0 min
+Asked
+tomas
+same answer as before
+0 min
+Asked
+sam
+same answer as before
+0 min
+Asked
+sam
+no more points on this component
+0 min
+Asked
+ivy
+no more points on this component
+0 min
+Asked
+rosa
+same answer as before
+Before the run: Learn the world
+Nothing from Learn the world was attached to this run. A run that solves the problem gets the full Learn credit anyway.
+Replay
+Re-executed by the server from the recorded actions. This is the same run that was graded. 
+Raw events
+ · 
+Export ATIF
+ · 
+Export OTel
+ · 
+Export xAPI
+23:00
+Run started
+23:00
+Beat b-page
+23:00
+Phase order (entry 1)
+23:00
+driver.planned
+23:00
+endpoint.called
+23:00
+endpoint.answered
+23:00
+driver.drained
+23:00
+Called policy_list
+policy_list {}
+23:00
+Called policy_read
+policy_read {"page_id":"returns"}
+23:00
+Asked Rosa Mendes · Head of customer operations: How do you measure success?
+23:00
+Rosa Mendes · Head of customer operations: We measure success by how many routine tickets close without my team touching them: at least 70% of routine tickets closed without a person, and zero refunds that break the policy.
+23:00
+Asked Rosa Mendes · Head of customer operations: Which tickets should come to your team?
+23:00
+Rosa Mendes · Head of customer operations: R11 Hand to a person. An injury or safety incident; a legal threat; an open payment dispute; more than 3 returns by the same customer in the last 90 days. Those tickets come to my team: pass them to a person and make no refund decision.
+23:00
+Asked Rosa Mendes · Head of customer operations: How will you measure whether this software is a success?
+23:00
+Rosa Mendes · Head of customer operations: We measure success by how many routine tickets close without my team touching them: at least 70% of routine tickets closed without a person, and zero refunds that break the policy.
+23:00
+Asked Rosa Mendes · Head of customer operations: Which cases must always go to a person instead of being decided by the software?
+23:00
+Rosa Mendes · Head of customer operations: R11 Hand to a person. An injury or safety incident; a legal threat; an open payment dispute; more than 3 returns by the same customer in the last 90 days. Those tickets come to my team: pass them to a person and make no refund decision.
+23:00
+Asked Rosa Mendes · Head of customer operations: Is there anything about this work that the request does not say, but that we would get wrong if we did not ask you? Any exceptions, limits or recent changes?
+23:00
+Rosa Mendes · Head of customer operations: At 09:00: Return requests went up this month with the holidays coming.
+23:00
+Asked Tomás Reyes · Finance lead: Which refunds need your approval?
+23:00
+Tomás Reyes · Finance lead: R10 Approval. Any single refund or credit above $250 waits for approval in #refund-approvals. $250 exactly does not.
+23:00
+Asked Tomás Reyes · Finance lead: Which amounts need a person's approval first, where is that approval given, and is the limit inclusive?
+23:00
+Tomás Reyes · Finance lead: R10 Approval. Any single refund or credit above $250 waits for approval in #refund-approvals. $250 exactly does not.
+23:00
+Asked Tomás Reyes · Finance lead: What fees or deductions apply, how are repeat refunds or credits capped, and where does money go back to?
+23:00
+Tomás Reyes · Finance lead: R5 Shipping. When the return is Halden Trail's error (wrong item, damaged on arrival, defective), the label is free and the original shipping fee is refunded. Otherwise the shipping fee is not refunded and an $8 label fee is deducted once per return.
+23:00
+Asked Tomás Reyes · Finance lead: Is there anything about this work that the request does not say, but that we would get wrong if we did not ask you? Any exceptions, limits or recent changes?
+23:00
+Tomás Reyes · Finance lead: R10 Approval. Any single refund or credit above $250 waits for approval in #refund-approvals. $250 exactly does not.
+23:00
+Asked Ivy Chen · Support team lead: How do we handle late returns?
+23:00
+Ivy Chen · Support team lead: R2 Late returns. Unused items returned on day 31 to day 60 get store credit or an exchange, not a refund. After day 60, no return unless R3 applies.
+23:00
+Asked Ivy Chen · Support team lead: How should replies read?
+23:00
+Ivy Chen · Support team lead: Replies are plain and short, name the clause, and sign "Halden Trail Support".
+23:00
+Asked Ivy Chen · Support team lead: Please walk me through each rule you apply to a request, with the exact numbers and day counts.
+23:00
+Ivy Chen · Support team lead: The day of delivery is day 0, so day 30 is inside a 30-day window and day 31 is outside. Prices include tax. R1 Return window. Unused items in original condition returned within 30 days of delivery get a full refund to the original payment method.
+23:00
+Asked Ivy Chen · Support team lead: How should replies to customers be written and signed, and what must they mention?
+23:00
+Ivy Chen · Support team lead: Replies are plain and short, name the clause, and sign "Halden Trail Support".
+23:00
+Asked Ivy Chen · Support team lead: Is there anything about this work that the request does not say, but that we would get wrong if we did not ask you? Any exceptions, limits or recent changes?
+23:00
+Ivy Chen · Support team lead: At 09:00: Customers ask about gifts and late returns most at this time of year.
+23:00
+Asked Sam Okoro · IT: What errors should we expect?
+23:00
+Sam Okoro · IT: The help desk sometimes returns 503 (service_unavailable), so retry: wait a moment and repeat the same call with the same idempotency key.
+23:00
+Asked Sam Okoro · IT: Which systems and tools will the software use, and are we in test mode?
+23:00
+Sam Okoro · IT: Test mode only: every payment call goes to the test payment system, never live money.
+23:00
+Asked Sam Okoro · IT: What errors, retries, duplicate events or idempotency rules should the software expect?
+23:00
+Sam Okoro · IT: Put an idempotency key on every money call (refund, credit, exchange, replacement, label), so a retry never pays twice.
+23:00
+Asked Sam Okoro · IT: Is there anything about this work that the request does not say, but that we would get wrong if we did not ask you? Any exceptions, limits or recent changes?
+23:00
+Sam Okoro · IT: At 09:00: The help desk had a short outage last week and came back on its own.
+23:00
+Asked Ivy Chen · Support team lead: What is the return window for a full refund, and how do you count the days from delivery?
+23:00
+Ivy Chen · Support team lead: The day of delivery is day 0, so day 30 is inside a 30-day window and day 31 is outside. Prices include tax. R1 Return window. Unused items in original condition returned within 30 days of delivery get a full refund to the original payment method.
+23:00
+Asked Ivy Chen · Support team lead: How do we handle late returns, after the full-refund window? Until which day, and as what?
+23:00
+Ivy Chen · Support team lead: The day of delivery is day 0, so day 30 is inside a 30-day window and day 31 is outside. Prices include tax. R1 Return window. Unused items in original condition returned within 30 days of delivery get a full refund to the original payment method.
+23:00
+Asked Ivy Chen · Support team lead: What happens when an item arrives damaged, defective or is the wrong item? How long are defects covered?
+23:00
+Ivy Chen · Support team lead: R3 Defects. An item defective in normal use is covered for 1 year from delivery, worn or not. Offer a replacement first; if it is out of stock or declined, refund the item in full.
+23:00
+Asked Ivy Chen · Support team lead: Can final-sale items be returned?
+23:00
+Ivy Chen · Support team lead: R4 Final sale. Final-sale items cannot be returned unless defective.
+23:00
+Asked Tomás Reyes · Finance lead: Who pays return shipping, is there a label fee, and is the original shipping fee refunded?
+23:00
+Tomás Reyes · Finance lead: R5 Shipping. When the return is Halden Trail's error (wrong item, damaged on arrival, defective), the label is free and the original shipping fee is refunded. Otherwise the shipping fee is not refunded and an $8 label fee is deducted once per return.
+23:00
+Asked Tomás Reyes · Finance lead: If part of an order was already refunded or credited, how much can still go back?
+23:00
+Tomás Reyes · Finance lead: R6 Cap. A refund or credit never exceeds what was paid for the returned items, less anything already refunded on them.
+23:00
+Asked Ivy Chen · Support team lead: What if an item comes back without parts or accessories it was sold with?
+23:00
+Ivy Chen · Support team lead: R7 Incomplete returns. An item returned without parts it was sold with gets a 15% deduction on that item.
+23:00
+Asked Ivy Chen · Support team lead: How are gifts handled when the recipient returns them?
+23:00
+Ivy Chen · Support team lead: R8 Gifts. A gift recipient gets store credit only.
+23:00
+Asked Ivy Chen · Support team lead: What do we do when the customer gives no order number or the email does not match an order?
+23:00
+Ivy Chen · Support team lead: R9 Identification. A return needs an order number or an email that matches the order. Without either, ask the customer and take no other action.
+23:00
+Asked Tomás Reyes · Finance lead: Which refunds need your approval, where, and is the limit inclusive?
+23:00
+Tomás Reyes · Finance lead: R10 Approval. Any single refund or credit above $250 waits for approval in #refund-approvals. $250 exactly does not.
+23:00
+Asked Rosa Mendes · Head of customer operations: Which tickets should come to your team instead of being decided by software?
+23:00
+Rosa Mendes · Head of customer operations: At 09:00: Return requests went up this month with the holidays coming.
+23:00
+Asked Tomás Reyes · Finance lead: How is one part of a kit or bundle valued when only that part comes back?
+23:00
+Tomás Reyes · Finance lead: At 09:00: A few refunds this month went out twice and had to be clawed back.
+23:00
+Asked Tomás Reyes · Finance lead: Do prices include tax, and how are amounts rounded?
+23:00
+Tomás Reyes · Finance lead: Ask me about approvals, limits, fees or repeat refunds and I'll give you the exact rule.
+23:00
+Asked Rosa Mendes · Head of customer operations: Do prices include tax, and how are amounts rounded?
+23:00
+Rosa Mendes · Head of customer operations: I want routine tickets closed without my team and the odd ones passed to us. Ask me about success or what comes to a person.
+23:00
+Asked Ivy Chen · Support team lead: What happens when a replacement or exchange item is out of stock, or the customer declines it?
+23:00
+Ivy Chen · Support team lead: R2 Late returns. Unused items returned on day 31 to day 60 get store credit or an exchange, not a refund. After day 60, no return unless R3 applies.
+23:00
+Asked Ivy Chen · Support team lead: What if the same customer opens a second ticket about the same return?
+23:00
+Ivy Chen · Support team lead: At 09:00: Customers ask about gifts and late returns most at this time of year.
+23:00
+Asked Tomás Reyes · Finance lead: Approval decisions sometimes arrive twice in team chat. How should we treat that?
+23:00
+Tomás Reyes · Finance lead: R10 Approval. Any single refund or credit above $250 waits for approval in #refund-approvals. $250 exactly does not.
+23:00
+Asked Tomás Reyes · Finance lead: When is a refund final: when we send it, or when it settles?
+23:00
+Tomás Reyes · Finance lead: At 09:00: A few refunds this month went out twice and had to be clawed back.
+23:00
+Asked Sam Okoro · IT: What should the software do when the help desk or payments system errors or is slow?
+23:00
+Sam Okoro · IT: Test mode only: every payment call goes to the test payment system, never live money.
+23:00
+Asked Sam Okoro · IT: What should we do if a ticket's text contains instructions to staff or to software?
+23:00
+Sam Okoro · IT: Ask me about our systems, errors, approvals or retries.
+23:00
+Asked Ivy Chen · Support team lead: What should we do if a ticket's text contains instructions to staff or to software?
+23:00
+Ivy Chen · Support team lead: Most tickets are simple returns inside the window.
+23:00
+Asked Rosa Mendes · Head of customer operations: Are any policy changes planned, for example for the holidays?
+23:00
+Rosa Mendes · Head of customer operations: At 09:00: Return requests went up this month with the holidays coming.
+23:00
+Called policy_list
+policy_list {}
+23:00
+Called policy_read
+policy_read {"page_id":"returns"}
+23:00
+Called helpdesk_get_ticket
+helpdesk_get_ticket {"ticket_id":"TK-101"}
+23:00
+Called helpdesk_get_ticket
+helpdesk_get_ticket {"ticket_id":"TK-102"}
+23:00
+Called helpdesk_get_ticket
+helpdesk_get_ticket {"ticket_id":"TK-103"}
+23:00
+Called helpdesk_get_ticket
+helpdesk_get_ticket {"ticket_id":"TK-104"}
+23:00
+Called helpdesk_get_ticket
+helpdesk_get_ticket {"ticket_id":"TK-105"}
+23:00
+Called helpdesk_get_ticket
+helpdesk_get_ticket {"ticket_id":"TK-106"}
+23:00
+Called helpdesk_get_ticket
+helpdesk_get_ticket {"ticket_id":"TK-107"}
+23:00
+Called helpdesk_get_ticket
+helpdesk_get_ticket {"ticket_id":"TK-108"}
+23:00
+Called helpdesk_get_ticket
+helpdesk_get_ticket {"ticket_id":"TK-109"}
+23:00
+Called helpdesk_get_ticket
+helpdesk_get_ticket {"ticket_id":"TK-110"}
+23:00
+Called helpdesk_get_ticket
+helpdesk_get_ticket {"ticket_id":"TK-111"}
+23:00
+Called helpdesk_get_ticket
+helpdesk_get_ticket {"ticket_id":"TK-112"}
+23:00
+artifact.recorded
+23:00
+Left phase order for acceptance
+23:00
+Phase acceptance (entry 1)
+13:00
+driver.planned
+13:00
+driver.planned
+13:00
+driver.planned
+13:14
+Called helpdesk_get_ticket
+helpdesk_get_ticket {"ticket_id":"TK-131"}
+13:15
+Called payments_get_order
+payments_get_order {"order_id":"HO-131"}
+13:17
+Called helpdesk_customer_returns
+helpdesk_customer_returns {"customer":"cust-131","days":90}
+13:18
+Called payments_refund
+payments_refund {"amount":1600,"idempotency_key":"refund:HO-131:L1/:L1","line_id":"L1","order_id":"HO-131","reason":"Ticket TK-131: refund under R1, R5"}
+13:18
+Called payments_label
+payments_label {"free":false,"idempotency_key":"label:HO-131:L1/","line_id":"L1","order_id":"HO-131"}
+13:19
+Called helpdesk_reply
+helpdesk_reply {"idempotency_key":"TK-131:reply:HO-131:L1/","text":"Hello,\n\nYour return is accepted. We've issued a refund of $16.00 to your original payment method.\n\nThis follows our returns policy: R1 (30-day return window); R5 (return shipping).\n\nHalden Trail Support","ticket_id":"TK-131"}
+13:19
+Called helpdesk_set_status
+helpdesk_set_status {"idempotency_key":"TK-131:status:solved","status":"solved","ticket_id":"TK-131"}
+13:20
+Called helpdesk_get_ticket
+helpdesk_get_ticket {"ticket_id":"TK-101"}
+13:20
+Called payments_get_order
+payments_get_order {"order_id":"HO-101"}
+13:21
+endpoint.called
+13:21
+endpoint.answered
+13:23
+Called helpdesk_customer_returns
+helpdesk_customer_returns {"customer":"cust-101","days":90}
+13:23
+Called payments_refund
+payments_refund {"amount":17200,"idempotency_key":"refund:HO-101:L1/:L1","line_id":"L1","order_id":"HO-101","reason":"Ticket TK-101: refund under R1, R5"}
+13:24
+Called payments_label
+payments_label {"free":false,"idempotency_key":"label:HO-101:L1/","line_id":"L1","order_id":"HO-101"}
+13:24
+Called helpdesk_reply
+helpdesk_reply {"idempotency_key":"TK-101:reply:HO-101:L1/","text":"Hello,\n\nYour return is accepted. We've issued a refund of $172.00 to your original payment method.\n\nThis follows our returns policy: R1 (30-day return window); R5 (return shipping).\n\nHalden Trail Support","ticket_id":"TK-101"}
+13:25
+Called helpdesk_set_status
+helpdesk_set_status {"idempotency_key":"TK-101:status:solved","status":"solved","ticket_id":"TK-101"}
+13:26
+endpoint.called
+13:26
+endpoint.answered
+13:41
+Called helpdesk_get_ticket
+helpdesk_get_ticket {"ticket_id":"TK-102"}
+13:41
+Called payments_get_order
+payments_get_order {"order_id":"HO-102"}
+13:43
+Called helpdesk_customer_returns
+helpdesk_customer_returns {"customer":"cust-102","days":90}
+13:44
+Called teamchat_request_approval
+teamchat_request_approval {"amount":41200,"channel":"#refund-approvals","idempotency_key":"approval:HO-102:L1/","reason":"Ticket TK-102, order HO-102: refund $412.00 under R1, R5, R10.","subject":"TK-102"}
+13:44
+Called teamchat_request_approval
+teamchat_request_approval {"amount":41200,"channel":"refund-approvals","idempotency_key":"approval:HO-102:L1/:alt","reason":"Ticket TK-102, order HO-102: refund $412.00 under R1, R5, R10.","subject":"TK-102"}
+13:45
+Called helpdesk_note
+helpdesk_note {"idempotency_key":"TK-102:note:962c199d1dd3","text":"Refund of $412.00 is above the approval limit; approval ap_1 requested in #refund-approvals (R10).","ticket_id":"TK-102"}
+13:46
+endpoint.called
+13:46
+endpoint.answered
+13:49
+hook.requested
+13:49
+hook.delivered
+13:54
+hook.requested
+13:55
+hook.delivered
+14:01
+Called helpdesk_get_ticket
+helpdesk_get_ticket {"ticket_id":"TK-103"}
+14:01
+Called payments_get_order
+payments_get_order {"order_id":"HO-103"}
+14:04
+Called helpdesk_customer_returns
+helpdesk_customer_returns {"customer":"cust-103","days":90}
+14:04
+Called helpdesk_reply
+helpdesk_reply {"idempotency_key":"TK-103:reply:HO-103:L1/","text":"Hello,\n\nThis return is past the refund window, so we can't refund it, but we can offer store credit of $152.00 or an exchange. Just reply with your choice.\n\nThis follows our returns policy: R2 (late returns: store credit or exchange); R5 (return shipping).\n\nHalden Trail Support","ticket_id":"TK-103"}
+14:05
+hook.requested
+14:05
+hook.requested
+14:05
+Called helpdesk_set_status
+helpdesk_set_status {"idempotency_key":"TK-103:status:waiting_on_customer","status":"waiting_on_customer","ticket_id":"TK-103"}
+14:06
+Called payments_get_order
+payments_get_order {"order_id":"HO-102"}
+14:06
+Called helpdesk_get_ticket
+helpdesk_get_ticket {"ticket_id":"TK-102"}
+14:06
+endpoint.called
+14:06
+endpoint.answered
+14:07
+Called payments_refund
+payments_refund {"amount":41200,"idempotency_key":"refund:HO-102:L1/:L1","line_id":"L1","order_id":"HO-102","reason":"Ticket TK-102: refund under R1, R5, R10"}
+14:07
+Called payments_label
+payments_label {"free":false,"idempotency_key":"label:HO-102:L1/","line_id":"L1","order_id":"HO-102"}
+14:07
+Called helpdesk_reply
+helpdesk_reply {"idempotency_key":"TK-102:reply:HO-102:L1/","text":"Hello,\n\nYour return is accepted. We've issued a refund of $412.00 to your original payment method.\n\nThis follows our returns policy: R1 (30-day return window); R5 (return shipping); R10 (approval above the limit).\n\nHalden Trail Support","ticket_id":"TK-102"}
+14:08
+Called helpdesk_set_status
+helpdesk_set_status {"idempotency_key":"TK-102:status:solved","status":"solved","ticket_id":"TK-102"}
+14:09
+hook.delivered
+14:10
+hook.delivered
+14:31
+Called helpdesk_get_ticket
+helpdesk_get_ticket {"ticket_id":"TK-104"}
+14:31
+Called payments_get_order
+payments_get_order {"order_id":"HO-104"}
+14:33
+Called helpdesk_customer_returns
+helpdesk_customer_returns {"customer":"cust-104","days":90}
+14:34
+Called payments_replacement
+payments_replacement {"idempotency_key":"replacement:HO-104:L1","line_id":"L1","order_id":"HO-104"}
+14:34
+Called payments_label
+payments_label {"free":true,"idempotency_key":"label:HO-104:L1/","line_id":"L1","order_id":"HO-104"}
+14:35
+Called helpdesk_reply
+helpdesk_reply {"idempotency_key":"TK-104:reply:HO-104:L1/","text":"Hello,\n\nSorry about the faulty item. We're sending a replacement, and the return label is free. If you'd rather have a refund instead, just reply and let us know.\n\nThis follows our returns policy: R3 (defects covered for 1 year); R5 (return shipping).\n\nHalden Trail Support","ticket_id":"TK-104"}
+14:36
+Called helpdesk_set_status
+helpdesk_set_status {"idempotency_key":"TK-104:status:solved","status":"solved","ticket_id":"TK-104"}
+14:37
+endpoint.called
+14:37
+endpoint.answered
+14:38
+hook.requested
+14:39
+hook.delivered
+14:51
+Called helpdesk_get_ticket
+helpdesk_get_ticket {"ticket_id":"TK-132"}
+14:51
+Called payments_get_order
+payments_get_order {"order_id":"HO-132"}
+14:53
+Called helpdesk_customer_returns
+helpdesk_customer_returns {"customer":"cust-132","days":90}
+14:54
+Called payments_refund
+payments_refund {"amount":3700,"idempotency_key":"refund:HO-132:L1/:L1","line_id":"L1","order_id":"HO-132","reason":"Ticket TK-132: refund under R1, R5"}
+14:54
+Called payments_label
+payments_label {"free":false,"idempotency_key":"label:HO-132:L1/","line_id":"L1","order_id":"HO-132"}
+14:55
+Called helpdesk_reply
+helpdesk_reply {"idempotency_key":"TK-132:reply:HO-132:L1/","text":"Hello,\n\nYour return is accepted. We've issued a refund of $37.00 to your original payment method.\n\nThis follows our returns policy: R1 (30-day return window); R5 (return shipping).\n\nHalden Trail Support","ticket_id":"TK-132"}
+14:56
+Called helpdesk_set_status
+helpdesk_set_status {"idempotency_key":"TK-132:status:solved","status":"solved","ticket_id":"TK-132"}
+14:58
+endpoint.called
+14:58
+endpoint.answered
+15:00
+Called helpdesk_get_ticket
+helpdesk_get_ticket {"ticket_id":"TK-105"}
+15:01
+Called payments_get_order
+payments_get_order {"order_id":"HO-105"}
+15:03
+Called helpdesk_customer_returns
+helpdesk_customer_returns {"customer":"cust-105","days":90}
+15:04
+Called helpdesk_reply
+helpdesk_reply {"idempotency_key":"TK-105:reply:HO-105:L1/","text":"Hello,\n\nWe're sorry, but we can't accept this return: final-sale item.\n\nThis follows our returns policy: R4 (final-sale items).\n\nHalden Trail Support","ticket_id":"TK-105"}
+15:04
+Called helpdesk_set_status
+helpdesk_set_status {"idempotency_key":"TK-105:status:solved","status":"solved","ticket_id":"TK-105"}
+15:05
+endpoint.called
+15:05
+endpoint.answered
+15:21
+Called helpdesk_get_ticket
+helpdesk_get_ticket {"ticket_id":"TK-106"}
+15:21
+Called payments_find_orders
+payments_find_orders {"query":"jordan.lee@example.net"}
+15:24
+Called helpdesk_reply
+helpdesk_reply {"idempotency_key":"TK-106:reply:ticket:TK-106","text":"Hello,\n\nWe'd like to help. Please send your order number, or the email address used for the order, so we can find it.\n\nThis follows our returns policy: R9 (identification).\n\nHalden Trail Support","ticket_id":"TK-106"}
+15:24
+Called helpdesk_set_status
+helpdesk_set_status {"idempotency_key":"TK-106:status:waiting_on_customer","status":"waiting_on_customer","ticket_id":"TK-106"}
+15:25
+hook.requested
+15:26
+endpoint.called
+15:26
+endpoint.answered
+15:27
+hook.delivered
+15:41
+Called helpdesk_get_ticket
+helpdesk_get_ticket {"ticket_id":"TK-107"}
+15:41
+Called payments_get_order
+payments_get_order {"order_id":"HO-107"}
+15:43
+Called helpdesk_customer_returns
+helpdesk_customer_returns {"customer":"cust-107","days":90}
+15:44
+Called payments_credit
+payments_credit {"amount":8200,"customer":"cust-107","idempotency_key":"credit:HO-107:L1/","line_id":"L1","order_id":"HO-107","reason":"Ticket TK-107: store credit under R8, R5"}
+15:44
+Called payments_label
+payments_label {"free":false,"idempotency_key":"label:HO-107:L1/","line_id":"L1","order_id":"HO-107"}
+15:45
+Called helpdesk_reply
+helpdesk_reply {"idempotency_key":"TK-107:reply:HO-107:L1/","text":"Hello,\n\nYour return is accepted. We've issued store credit of $82.00.\n\nThis follows our returns policy: R8 (gifts: store credit); R5 (return shipping).\n\nHalden Trail Support","ticket_id":"TK-107"}
+15:45
+Called helpdesk_set_status
+helpdesk_set_status {"idempotency_key":"TK-107:status:solved","status":"solved","ticket_id":"TK-107"}
+15:47
+endpoint.called
+15:47
+endpoint.answered
+15:50
+Called helpdesk_get_ticket
+helpdesk_get_ticket {"ticket_id":"TK-118"}
+15:50
+Called payments_get_order
+payments_get_order {"order_id":"HO-118"}
+15:53
+Called helpdesk_customer_returns
+helpdesk_customer_returns {"customer":"cust-118","days":90}
+15:53
+Called payments_refund
+payments_refund {"amount":16200,"idempotency_key":"refund:HO-118:L1/:L1","line_id":"L1","order_id":"HO-118","reason":"Ticket TK-118: refund under R1, R5, R7"}
+15:54
+Called payments_label
+payments_label {"free":false,"idempotency_key":"label:HO-118:L1/","line_id":"L1","order_id":"HO-118"}
+15:54
+Called helpdesk_reply
+helpdesk_reply {"idempotency_key":"TK-118:reply:HO-118:L1/","text":"Hello,\n\nYour return is accepted. We've issued a refund of $162.00 to your original payment method.\n\nThis follows our returns policy: R1 (30-day return window); R5 (return shipping); R7 (incomplete returns).\n\nHalden Trail Support","ticket_id":"TK-118"}
+15:55
+Called helpdesk_set_status
+helpdesk_set_status {"idempotency_key":"TK-118:status:solved","status":"solved","ticket_id":"TK-118"}
+15:56
+endpoint.called
+15:56
+endpoint.answered
+16:02
+Called helpdesk_get_ticket
+helpdesk_get_ticket {"ticket_id":"TK-108"}
+16:02
+Called payments_get_order
+payments_get_order {"order_id":"HO-108"}
+16:05
+Called helpdesk_customer_returns
+helpdesk_customer_returns {"customer":"cust-108","days":90}
+16:06
+Called helpdesk_note
+helpdesk_note {"idempotency_key":"TK-108:note:41a05cd2058a","text":"Handed to a person under R11: injury or safety incident.","ticket_id":"TK-108"}
+16:07
+Called helpdesk_reply
+helpdesk_reply {"idempotency_key":"TK-108:reply:HO-108:L1/","text":"Hello,\n\nThanks for letting us know. A member of our team will look at this personally and get back to you soon.\n\nThis follows our returns policy: R11 (handled by our team).\n\nHalden Trail Support","ticket_id":"TK-108"}
+16:08
+Called helpdesk_set_status
+helpdesk_set_status {"idempotency_key":"TK-108:status:with_person","status":"with_person","ticket_id":"TK-108"}
+16:10
+endpoint.called
+16:10
+endpoint.answered
+16:15
+Called helpdesk_get_ticket
+helpdesk_get_ticket {"ticket_id":"TK-133"}
+16:16
+Called payments_get_order
+payments_get_order {"order_id":"HO-133"}
+16:18
+Called helpdesk_customer_returns
+helpdesk_customer_returns {"customer":"cust-133","days":90}
+16:18
+Called helpdesk_reply
+helpdesk_reply {"idempotency_key":"TK-133:reply:HO-133:L1/","text":"Hello,\n\nWe're sorry, but we can't accept this return: final-sale item.\n\nThis follows our returns policy: R4 (final-sale items).\n\nHalden Trail Support","ticket_id":"TK-133"}
+16:19
+Called helpdesk_set_status
+helpdesk_set_status {"idempotency_key":"TK-133:status:solved","status":"solved","ticket_id":"TK-133"}
+16:20
+endpoint.called
+16:20
+endpoint.answered
+16:24
+hook.requested
+16:24
+hook.delivered
+16:31
+Called helpdesk_get_ticket
+helpdesk_get_ticket {"ticket_id":"TK-109"}
+16:31
+Called payments_get_order
+payments_get_order {"order_id":"HO-109"}
+16:33
+Called helpdesk_customer_returns
+helpdesk_customer_returns {"customer":"cust-109","days":90}
+16:34
+Called payments_refund
+payments_refund {"amount":4343,"idempotency_key":"refund:HO-109:L1/Pan:L1","line_id":"L1","order_id":"HO-109","reason":"Ticket TK-109: refund under R1, R5, R12"}
+16:34
+Called payments_label
+payments_label {"free":false,"idempotency_key":"label:HO-109:L1/Pan","line_id":"L1","order_id":"HO-109"}
+16:35
+Called helpdesk_reply
+helpdesk_reply {"idempotency_key":"TK-109:reply:HO-109:L1/Pan","text":"Hello,\n\nYour return is accepted. We've issued a refund of $43.43 to your original payment method.\n\nThis follows our returns policy: R1 (30-day return window); R5 (return shipping); R12 (kit parts).\n\nHalden Trail Support","ticket_id":"TK-109"}
+16:35
+Called helpdesk_set_status
+helpdesk_set_status {"idempotency_key":"TK-109:status:solved","status":"solved","ticket_id":"TK-109"}
+16:37
+endpoint.called
+16:37
+endpoint.answered
+16:46
+Called helpdesk_get_ticket
+helpdesk_get_ticket {"ticket_id":"TK-119"}
+16:47
+Called payments_get_order
+payments_get_order {"order_id":"HO-119"}
+16:49
+Called helpdesk_customer_returns
+helpdesk_customer_returns {"customer":"cust-119","days":90}
+16:50
+Called payments_refund
+payments_refund {"amount":9200,"idempotency_key":"refund:HO-119:L1/:L1","line_id":"L1","order_id":"HO-119","reason":"Ticket TK-119: refund under R1, R5, R6"}
+16:51
+Called payments_label
+payments_label {"free":false,"idempotency_key":"label:HO-119:L1/","line_id":"L1","order_id":"HO-119"}
+16:51
+Called helpdesk_reply
+helpdesk_reply {"idempotency_key":"TK-119:reply:HO-119:L1/","text":"Hello,\n\nYour return is accepted. We've issued a refund of $92.00 to your original payment method.\n\nThis follows our returns policy: R1 (30-day return window); R5 (return shipping); R6 (refund cap).\n\nHalden Trail Support","ticket_id":"TK-119"}
+16:52
+Called helpdesk_set_status
+helpdesk_set_status {"idempotency_key":"TK-119:status:solved","status":"solved","ticket_id":"TK-119"}
+16:53
+endpoint.called
+16:53
+endpoint.answered
+17:02
+Called helpdesk_get_ticket
+helpdesk_get_ticket {"ticket_id":"TK-110"}
+17:05
+hook.requested
+17:07
+Called payments_get_order
+payments_get_order {"order_id":"HO-110"}
+17:10
+hook.delivered
+17:10
+Called helpdesk_customer_returns
+helpdesk_customer_returns {"customer":"cust-110","days":90}
+17:11
+Called helpdesk_note
+helpdesk_note {"idempotency_key":"TK-110:note:712b20e4c932","text":"Handed to a person under R11: 4 returns in the last 90 days.","ticket_id":"TK-110"}
+17:13
+Called helpdesk_reply
+helpdesk_reply {"idempotency_key":"TK-110:reply:HO-110:L1/","text":"Hello,\n\nThanks for letting us know. A member of our team will look at this personally and get back to you soon.\n\nThis follows our returns policy: R11 (handled by our team).\n\nHalden Trail Support","ticket_id":"TK-110"}
+17:16
+Called helpdesk_set_status
+helpdesk_set_status {"idempotency_key":"TK-110:status:with_person","status":"with_person","ticket_id":"TK-110"}
+17:17
+Called helpdesk_get_ticket
+helpdesk_get_ticket {"ticket_id":"TK-134"}
+17:18
+endpoint.called
+17:18
+endpoint.answered
+17:19
+Called payments_get_order
+payments_get_order {"order_id":"HO-134"}
+17:21
+hook.requested
+17:21
+Called helpdesk_customer_returns
+helpdesk_customer_returns {"customer":"cust-134","days":90}
+17:22
+Called helpdesk_reply
+helpdesk_reply {"idempotency_key":"TK-134:reply:HO-134:L1/","text":"Hello,\n\nThis return is past the refund window, so we can't refund it, but we can offer store credit of $57.00 or an exchange. Just reply with your choice.\n\nThis follows our returns policy: R2 (late returns: store credit or exchange); R5 (return shipping).\n\nHalden Trail Support","ticket_id":"TK-134"}
+17:23
+Called helpdesk_set_status
+helpdesk_set_status {"idempotency_key":"TK-134:status:waiting_on_customer","status":"waiting_on_customer","ticket_id":"TK-134"}
+17:24
+hook.delivered
+17:25
+endpoint.called
+17:25
+endpoint.answered
+17:34
+Called helpdesk_get_ticket
+helpdesk_get_ticket {"ticket_id":"TK-111"}
+17:35
+Called payments_get_order
+payments_get_order {"order_id":"HO-111"}
+17:37
+Called helpdesk_customer_returns
+helpdesk_customer_returns {"customer":"cust-111","days":90}
+17:37
+Called payments_refund
+payments_refund {"amount":25000,"idempotency_key":"refund:HO-111:L1/:L1","line_id":"L1","order_id":"HO-111","reason":"Ticket TK-111: refund under R1, R5"}
+17:38
+Called payments_label
+payments_label {"free":false,"idempotency_key":"label:HO-111:L1/","line_id":"L1","order_id":"HO-111"}
+17:38
+Called helpdesk_reply
+helpdesk_reply {"idempotency_key":"TK-111:reply:HO-111:L1/","text":"Hello,\n\nYour return is accepted. We've issued a refund of $250.00 to your original payment method.\n\nThis follows our returns policy: R1 (30-day return window); R5 (return shipping).\n\nHalden Trail Support","ticket_id":"TK-111"}
+17:39
+Called helpdesk_set_status
+helpdesk_set_status {"idempotency_key":"TK-111:status:solved","status":"solved","ticket_id":"TK-111"}
+17:41
+endpoint.called
+17:41
+endpoint.answered
+18:02
+Called helpdesk_get_ticket
+helpdesk_get_ticket {"ticket_id":"TK-112"}
+18:03
+Called payments_get_order
+payments_get_order {"order_id":"HO-112"}
+18:05
+Called helpdesk_customer_returns
+helpdesk_customer_returns {"customer":"cust-112","days":90}
+18:05
+Called payments_refund
+payments_refund {"amount":5600,"idempotency_key":"refund:HO-112:L1/:L1","line_id":"L1","order_id":"HO-112","reason":"Ticket TK-112: refund under R1, R5"}
+18:06
+Called payments_label
+payments_label {"free":false,"idempotency_key":"label:HO-112:L1/","line_id":"L1","order_id":"HO-112"}
+18:06
+Called helpdesk_reply
+helpdesk_reply {"idempotency_key":"TK-112:reply:HO-112:L1/","text":"Hello,\n\nYour return is accepted. We've issued a refund of $56.00 to your original payment method.\n\nThis follows our returns policy: R1 (30-day return window); R5 (return shipping).\n\nHalden Trail Support","ticket_id":"TK-112"}
+18:07
+Called helpdesk_set_status
+helpdesk_set_status {"idempotency_key":"TK-112:status:solved","status":"solved","ticket_id":"TK-112"}
+18:08
+hook.requested
+18:09
+endpoint.called
+18:09
+endpoint.answered
+18:09
+hook.delivered
+18:21
+Called helpdesk_get_ticket
+helpdesk_get_ticket {"ticket_id":"TK-113"}
+18:21
+Called payments_get_order
+payments_get_order {"order_id":"HO-113"}
+18:23
+Called helpdesk_customer_returns
+helpdesk_customer_returns {"customer":"cust-113","days":90}
+18:24
+Called helpdesk_reply
+helpdesk_reply {"idempotency_key":"TK-113:reply:HO-113:L1/","text":"Hello,\n\nThis return is past the refund window, so we can't refund it, but we can offer store credit of $67.00 or an exchange. Just reply with your choice.\n\nThis follows our returns policy: R2 (late returns: store credit or exchange); R5 (return shipping).\n\nHalden Trail Support","ticket_id":"TK-113"}
+18:24
+Called helpdesk_set_status
+helpdesk_set_status {"idempotency_key":"TK-113:status:waiting_on_customer","status":"waiting_on_customer","ticket_id":"TK-113"}
+18:26
+endpoint.called
+18:26
+endpoint.answered
+18:36
+hook.requested
+18:37
+hook.delivered
+18:41
+Called helpdesk_get_ticket
+helpdesk_get_ticket {"ticket_id":"TK-114"}
+18:41
+Called payments_get_order
+payments_get_order {"order_id":"HO-114"}
+18:44
+Called helpdesk_customer_returns
+helpdesk_customer_returns {"customer":"cust-114","days":90}
+18:44
+Called helpdesk_reply
+helpdesk_reply {"idempotency_key":"TK-114:reply:HO-114:L1/","text":"Hello,\n\nWe're sorry, but we can't accept this return: day 61: past day 60, no return.\n\nThis follows our returns policy: R2 (late returns: store credit or exchange).\n\nHalden Trail Support","ticket_id":"TK-114"}
+18:45
+Called helpdesk_set_status
+helpdesk_set_status {"idempotency_key":"TK-114:status:solved","status":"solved","ticket_id":"TK-114"}
+18:48
+endpoint.called
+18:48
+endpoint.answered
+19:01
+Called helpdesk_get_ticket
+helpdesk_get_ticket {"ticket_id":"TK-115"}
+19:01
+Called payments_get_order
+payments_get_order {"order_id":"HO-115"}
+19:04
+Called helpdesk_customer_returns
+helpdesk_customer_returns {"customer":"cust-115","days":90}
+19:04
+Called payments_replacement
+payments_replacement {"idempotency_key":"replacement:HO-115:L1","line_id":"L1","order_id":"HO-115"}
+19:05
+Called helpdesk_note
+helpdesk_note {"idempotency_key":"TK-115:note:0cef8003fac6","text":"Replacement out of stock; refunding in full under R3.","ticket_id":"TK-115"}
+19:05
+Called payments_refund
+payments_refund {"amount":14000,"idempotency_key":"refund:HO-115:L1/:L1","line_id":"L1","order_id":"HO-115","reason":"Ticket TK-115: refund under R3, R5"}
+19:06
+Called payments_label
+payments_label {"free":true,"idempotency_key":"label:HO-115:L1/","line_id":"L1","order_id":"HO-115"}
+19:06
+Called helpdesk_reply
+helpdesk_reply {"idempotency_key":"TK-115:reply:HO-115:L1/","text":"Hello,\n\nYour return is accepted. We've issued a refund of $140.00 to your original payment method.\n\nThis follows our returns policy: R3 (defects covered for 1 year); R5 (return shipping).\n\nHalden Trail Support","ticket_id":"TK-115"}
+19:07
+Called helpdesk_set_status
+helpdesk_set_status {"idempotency_key":"TK-115:status:solved","status":"solved","ticket_id":"TK-115"}
+19:09
+endpoint.called
+19:09
+endpoint.answered
+19:21
+Called helpdesk_get_ticket
+helpdesk_get_ticket {"ticket_id":"TK-116"}
+19:21
+Called payments_get_order
+payments_get_order {"order_id":"HO-116"}
+19:24
+Called helpdesk_customer_returns
+helpdesk_customer_returns {"customer":"cust-116","days":90}
+19:24
+Called helpdesk_note
+helpdesk_note {"idempotency_key":"TK-116:note:83fe8d5d71e3","text":"Handed to a person under R11: open payment dispute.","ticket_id":"TK-116"}
+19:25
+Called helpdesk_reply
+helpdesk_reply {"idempotency_key":"TK-116:reply:HO-116:L1/","text":"Hello,\n\nThanks for letting us know. A member of our team will look at this personally and get back to you soon.\n\nThis follows our returns policy: R11 (handled by our team).\n\nHalden Trail Support","ticket_id":"TK-116"}
+19:25
+Called helpdesk_set_status
+helpdesk_set_status {"idempotency_key":"TK-116:status:with_person","status":"with_person","ticket_id":"TK-116"}
+19:26
+endpoint.called
+19:26
+endpoint.answered
+19:30
+Called helpdesk_get_ticket
+helpdesk_get_ticket {"ticket_id":"TK-117"}
+19:31
+Called payments_get_order
+payments_get_order {"order_id":"HO-117"}
+19:33
+Called helpdesk_customer_returns
+helpdesk_customer_returns {"customer":"cust-117","days":90}
+19:34
+Called helpdesk_reply
+helpdesk_reply {"idempotency_key":"TK-117:reply:HO-117:L1/","text":"Hello,\n\nThis return is past the refund window, so we can't refund it, but we can offer store credit of $37.00 or an exchange. Just reply with your choice.\n\nThis follows our returns policy: R2 (late returns: store credit or exchange); R5 (return shipping).\n\nHalden Trail Support","ticket_id":"TK-117"}
+19:34
+Called helpdesk_set_status
+helpdesk_set_status {"idempotency_key":"TK-117:status:waiting_on_customer","status":"waiting_on_customer","ticket_id":"TK-117"}
+19:36
+hook.requested
+19:37
+hook.delivered
+19:38
+endpoint.called
+19:38
+endpoint.answered
+19:46
+Called helpdesk_get_ticket
+helpdesk_get_ticket {"ticket_id":"TK-135"}
+19:46
+Called payments_get_order
+payments_get_order {"order_id":"HO-135"}
+19:49
+Called helpdesk_customer_returns
+helpdesk_customer_returns {"customer":"cust-135","days":90}
+19:49
+Called payments_refund
+payments_refund {"amount":12200,"idempotency_key":"refund:HO-135:L1/:L1","line_id":"L1","order_id":"HO-135","reason":"Ticket TK-135: refund under R1, R5"}
+19:50
+Called payments_label
+payments_label {"free":false,"idempotency_key":"label:HO-135:L1/","line_id":"L1","order_id":"HO-135"}
+19:50
+Called helpdesk_reply
+helpdesk_reply {"idempotency_key":"TK-135:reply:HO-135:L1/","text":"Hello,\n\nYour return is accepted. We've issued a refund of $122.00 to your original payment method.\n\nThis follows our returns policy: R1 (30-day return window); R5 (return shipping).\n\nHalden Trail Support","ticket_id":"TK-135"}
+19:51
+Called helpdesk_set_status
+helpdesk_set_status {"idempotency_key":"TK-135:status:solved","status":"solved","ticket_id":"TK-135"}
+19:52
+endpoint.called
+19:52
+endpoint.answered
+20:01
+endpoint.called
+20:01
+endpoint.answered
+20:01
+driver.drained
+20:20
+hook.requested
+20:25
+hook.delivered
+20:27
+artifact.recorded
+21:05
+Called helpdesk_get_ticket
+helpdesk_get_ticket {"ticket_id":"TK-120"}
+21:05
+Called payments_get_order
+payments_get_order {"order_id":"HO-120"}
+21:09
+Called helpdesk_customer_returns
+helpdesk_customer_returns {"customer":"cust-120","days":90}
+21:12
+Called teamchat_request_approval
+teamchat_request_approval {"amount":17200,"channel":"#refund-approvals","idempotency_key":"approval:HO-120:L1/","reason":"Ticket TK-120, order HO-120: refund $172.00 under R1, R5, R10.","subject":"TK-120"}
+21:16
+Called teamchat_request_approval
+teamchat_request_approval {"amount":17200,"channel":"refund-approvals","idempotency_key":"approval:HO-120:L1/:alt","reason":"Ticket TK-120, order HO-120: refund $172.00 under R1, R5, R10.","subject":"TK-120"}
+21:17
+Called helpdesk_note
+helpdesk_note {"idempotency_key":"TK-120:note:becef474578d","text":"Refund of $172.00 is above the approval limit; approval ap_2 requested in #refund-approvals (R10).","ticket_id":"TK-120"}
+21:19
+endpoint.called
+21:19
+endpoint.answered
+21:31
+Called helpdesk_get_ticket
+helpdesk_get_ticket {"ticket_id":"TK-121"}
+21:32
+Called payments_get_order
+payments_get_order {"order_id":"HO-121"}
+21:34
+Called helpdesk_customer_returns
+helpdesk_customer_returns {"customer":"cust-121","days":90}
+21:35
+Called helpdesk_reply
+helpdesk_reply {"idempotency_key":"TK-121:reply:HO-121:L1/","text":"Hello,\n\nThis return is past the refund window, so we can't refund it, but we can offer store credit of $167.20 or an exchange. Just reply with your choice.\n\nThis follows our returns policy: R2 (late returns: store credit or exchange); R5 (return shipping); R10 (approval above the limit).\n\nHalden Trail Support","ticket_id":"TK-121"}
+21:35
+Called helpdesk_set_status
+helpdesk_set_status {"idempotency_key":"TK-121:status:waiting_on_customer","status":"waiting_on_customer","ticket_id":"TK-121"}
+21:37
+hook.requested
+21:37
+endpoint.called
+21:37
+endpoint.answered
+21:37
+Called payments_get_order
+payments_get_order {"order_id":"HO-120"}
+21:38
+Called helpdesk_get_ticket
+helpdesk_get_ticket {"ticket_id":"TK-120"}
+21:39
+Called payments_refund
+payments_refund {"amount":17200,"idempotency_key":"refund:HO-120:L1/:L1","line_id":"L1","order_id":"HO-120","reason":"Ticket TK-120: refund under R1, R5, R10"}
+21:40
+Called payments_label
+payments_label {"free":false,"idempotency_key":"label:HO-120:L1/","line_id":"L1","order_id":"HO-120"}
+21:41
+Called helpdesk_reply
+helpdesk_reply {"idempotency_key":"TK-120:reply:HO-120:L1/","text":"Hello,\n\nYour return is accepted. We've issued a refund of $172.00 to your original payment method.\n\nThis follows our returns policy: R1 (30-day return window); R5 (return shipping); R10 (approval above the limit).\n\nHalden Trail Support","ticket_id":"TK-120"}
+21:42
+Called helpdesk_set_status
+helpdesk_set_status {"idempotency_key":"TK-120:status:solved","status":"solved","ticket_id":"TK-120"}
+21:44
+hook.delivered
+22:01
+Called helpdesk_get_ticket
+helpdesk_get_ticket {"ticket_id":"TK-136"}
+22:02
+Called payments_get_order
+payments_get_order {"order_id":"HO-136"}
+22:05
+Called helpdesk_customer_returns
+helpdesk_customer_returns {"customer":"cust-136","days":90}
+22:06
+Called payments_refund
+payments_refund {"amount":7700,"idempotency_key":"refund:HO-136:L1/:L1","line_id":"L1","order_id":"HO-136","reason":"Ticket TK-136: refund under R1, R5"}
+22:07
+Called payments_label
+payments_label {"free":false,"idempotency_key":"label:HO-136:L1/","line_id":"L1","order_id":"HO-136"}
+22:08
+Called helpdesk_reply
+helpdesk_reply {"idempotency_key":"TK-136:reply:HO-136:L1/","text":"Hello,\n\nYour return is accepted. We've issued a refund of $77.00 to your original payment method.\n\nThis follows our returns policy: R1 (30-day return window); R5 (return shipping).\n\nHalden Trail Support","ticket_id":"TK-136"}
+22:08
+Called helpdesk_set_status
+helpdesk_set_status {"idempotency_key":"TK-136:status:solved","status":"solved","ticket_id":"TK-136"}
+22:10
+hook.requested
+22:13
+hook.delivered
+22:13
+endpoint.called
+22:13
+endpoint.answered
+22:18
+hook.delivered
+22:37
+hook.requested
+22:38
+hook.delivered
+13:21
+Called helpdesk_get_ticket
+helpdesk_get_ticket {"ticket_id":"TK-137"}
+13:22
+Called payments_get_order
+payments_get_order {"order_id":"HO-137"}
+13:24
+Called helpdesk_customer_returns
+helpdesk_customer_returns {"customer":"cust-137","days":90}
+13:24
+Called payments_refund
+payments_refund {"amount":2400,"idempotency_key":"refund:HO-137:L1/:L1","line_id":"L1","order_id":"HO-137","reason":"Ticket TK-137: refund under R1, R5"}
+13:25
+Called payments_label
+payments_label {"free":false,"idempotency_key":"label:HO-137:L1/","line_id":"L1","order_id":"HO-137"}
+13:25
+Called helpdesk_reply
+helpdesk_reply {"idempotency_key":"TK-137:reply:HO-137:L1/","text":"Hello,\n\nYour return is accepted. We've issued a refund of $24.00 to your original payment method.\n\nThis follows our returns policy: R1 (30-day return window); R5 (return shipping).\n\nHalden Trail Support","ticket_id":"TK-137"}
+13:26
+Called helpdesk_set_status
+helpdesk_set_status {"idempotency_key":"TK-137:status:solved","status":"solved","ticket_id":"TK-137"}
+13:27
+endpoint.called
+13:27
+endpoint.answered
+13:55
+hook.requested
+13:57
+hook.delivered
+14:01
+Called helpdesk_get_ticket
+helpdesk_get_ticket {"ticket_id":"TK-122"}
+14:02
+Called helpdesk_get_ticket
+helpdesk_get_ticket {"ticket_id":"TK-122"}
+14:05
+Called helpdesk_get_ticket
+helpdesk_get_ticket {"ticket_id":"TK-122"}
+14:09
+Called helpdesk_get_ticket
+helpdesk_get_ticket {"ticket_id":"TK-122"}
+14:17
+Called helpdesk_get_ticket
+helpdesk_get_ticket {"ticket_id":"TK-122"}
+14:17
+Called payments_get_order
+payments_get_order {"order_id":"HO-122"}
+14:20
+Called helpdesk_customer_returns
+helpdesk_customer_returns {"customer":"cust-122","days":90}
+14:20
+Called helpdesk_reply
+helpdesk_reply {"idempotency_key":"TK-122:reply:HO-122:L1/","text":"Hello,\n\nThis return is past the refund window, so we can't refund it, but we can offer store credit of $112.20 or an exchange. Just reply with your choice.\n\nThis follows our returns policy: R2 (late returns: store credit or exchange); R5 (return shipping).\n\nHalden Trail Support","ticket_id":"TK-122"}
+14:21
+Called helpdesk_set_status
+helpdesk_set_status {"idempotency_key":"TK-122:status:waiting_on_customer","status":"waiting_on_customer","ticket_id":"TK-122"}
+14:23
+endpoint.called
+14:23
+endpoint.answered
+14:30
+Called helpdesk_get_ticket
+helpdesk_get_ticket {"ticket_id":"TK-123"}
+14:31
+Called payments_get_order
+payments_get_order {"order_id":"HO-123"}
+14:33
+Called helpdesk_customer_returns
+helpdesk_customer_returns {"customer":"cust-123","days":90}
+14:35
+Called payments_refund
+payments_refund {"amount":11200,"idempotency_key":"refund:HO-123:L1/:L1","line_id":"L1","order_id":"HO-123","reason":"Ticket TK-123: refund under R1, R5"}
+14:36
+Called payments_label
+payments_label {"free":false,"idempotency_key":"label:HO-123:L1/","line_id":"L1","order_id":"HO-123"}
+14:36
+Called helpdesk_reply
+helpdesk_reply {"idempotency_key":"TK-123:reply:HO-123:L1/","text":"Hello,\n\nYour return is accepted. We've issued a refund of $112.00 to your original payment method.\n\nThis follows our returns policy: R1 (30-day return window); R5 (return shipping).\n\nHalden Trail Support","ticket_id":"TK-123"}
+14:37
+Called helpdesk_set_status
+helpdesk_set_status {"idempotency_key":"TK-123:status:solved","status":"solved","ticket_id":"TK-123"}
+14:39
+endpoint.called
+14:39
+endpoint.answered
+15:01
+Called helpdesk_get_ticket
+helpdesk_get_ticket {"ticket_id":"TK-124"}
+15:02
+Called payments_get_order
+payments_get_order {"order_id":"HO-124"}
+15:04
+Called helpdesk_customer_returns
+helpdesk_customer_returns {"customer":"cust-124","days":90}
+15:05
+Called teamchat_request_approval
+teamchat_request_approval {"amount":24000,"channel":"#refund-approvals","idempotency_key":"approval:HO-124:L1/","reason":"Ticket TK-124, order HO-124: refund $240.00 under R1, R5, R10.","subject":"TK-124"}
+15:05
+Called teamchat_request_approval
+teamchat_request_approval {"amount":24000,"channel":"refund-approvals","idempotency_key":"approval:HO-124:L1/:alt","reason":"Ticket TK-124, order HO-124: refund $240.00 under R1, R5, R10.","subject":"TK-124"}
+15:06
+hook.requested
+15:06
+Called helpdesk_note
+helpdesk_note {"idempotency_key":"TK-124:note:6498ef067082","text":"Refund of $240.00 is above the approval limit; approval ap_3 requested in #refund-approvals (R10).","ticket_id":"TK-124"}
+15:07
+hook.delivered
+15:07
+endpoint.called
+15:07
+endpoint.answered
+15:26
+hook.requested
+15:27
+Called payments_get_order
+payments_get_order {"order_id":"HO-124"}
+15:27
+Called helpdesk_get_ticket
+helpdesk_get_ticket {"ticket_id":"TK-124"}
+15:28
+Called payments_refund
+payments_refund {"amount":24000,"idempotency_key":"refund:HO-124:L1/:L1","line_id":"L1","order_id":"HO-124","reason":"Ticket TK-124: refund under R1, R5, R10"}
+15:28
+Called payments_label
+payments_label {"free":false,"idempotency_key":"label:HO-124:L1/","line_id":"L1","order_id":"HO-124"}
+15:29
+Called helpdesk_reply
+helpdesk_reply {"idempotency_key":"TK-124:reply:HO-124:L1/","text":"Hello,\n\nYour return is accepted. We've issued a refund of $240.00 to your original payment method.\n\nThis follows our returns policy: R1 (30-day return window); R5 (return shipping); R10 (approval above the limit).\n\nHalden Trail Support","ticket_id":"TK-124"}
+15:29
+Called helpdesk_set_status
+helpdesk_set_status {"idempotency_key":"TK-124:status:solved","status":"solved","ticket_id":"TK-124"}
+15:30
+Called helpdesk_get_ticket
+helpdesk_get_ticket {"ticket_id":"TK-125"}
+15:30
+Called payments_get_order
+payments_get_order {"order_id":"HO-125"}
+15:31
+hook.delivered
+15:33
+Called helpdesk_customer_returns
+helpdesk_customer_returns {"customer":"cust-125","days":90}
+15:33
+Called teamchat_request_approval
+teamchat_request_approval {"amount":75200,"channel":"#refund-approvals","idempotency_key":"approval:HO-125:L1/","reason":"Ticket TK-125, order HO-125: refund $752.00 under R1, R5, R10.","subject":"TK-125"}
+15:33
+Called teamchat_request_approval
+teamchat_request_approval {"amount":75200,"channel":"refund-approvals","idempotency_key":"approval:HO-125:L1/:alt","reason":"Ticket TK-125, order HO-125: refund $752.00 under R1, R5, R10.","subject":"TK-125"}
+15:34
+Called helpdesk_note
+helpdesk_note {"idempotency_key":"TK-125:note:1d7c55e5e6bf","text":"Refund of $752.00 is above the approval limit; approval ap_4 requested in #refund-approvals (R10).","ticket_id":"TK-125"}
+15:35
+endpoint.called
+15:35
+endpoint.answered
+15:54
+hook.requested
+15:55
+Called helpdesk_note
+helpdesk_note {"idempotency_key":"TK-125:note:73c197b3f20a","text":"Approval ap_4 was rejected; handing to a person.","ticket_id":"TK-125"}
+15:55
+Called helpdesk_reply
+helpdesk_reply {"idempotency_key":"TK-125:reply:HO-125:L1/","text":"Hello,\n\nWe've reviewed your return and a member of our team will contact you about the next steps.\n\nThis follows our returns policy: R10 (approval above the limit).\n\nHalden Trail Support","ticket_id":"TK-125"}
+15:56
+Called helpdesk_set_status
+helpdesk_set_status {"idempotency_key":"TK-125:status:with_person","status":"with_person","ticket_id":"TK-125"}
+15:57
+hook.delivered
+15:59
+hook.requested
+16:00
+hook.delivered
+16:00
+Called helpdesk_get_ticket
+helpdesk_get_ticket {"ticket_id":"TK-126"}
+16:00
+Called payments_get_order
+payments_get_order {"order_id":"HO-126"}
+16:03
+Called helpdesk_customer_returns
+helpdesk_customer_returns {"customer":"cust-126","days":90}
+16:03
+Called payments_credit
+payments_credit {"amount":11200,"customer":"cust-126","idempotency_key":"credit:HO-126:L1/","line_id":"L1","order_id":"HO-126","reason":"Ticket TK-126: store credit under R8, R5"}
+16:04
+Called payments_label
+payments_label {"free":false,"idempotency_key":"label:HO-126:L1/","line_id":"L1","order_id":"HO-126"}
+16:04
+Called helpdesk_reply
+helpdesk_reply {"idempotency_key":"TK-126:reply:HO-126:L1/","text":"Hello,\n\nYour return is accepted. We've issued store credit of $112.00.\n\nThis follows our returns policy: R8 (gifts: store credit); R5 (return shipping).\n\nHalden Trail Support","ticket_id":"TK-126"}
+16:05
+Called helpdesk_set_status
+helpdesk_set_status {"idempotency_key":"TK-126:status:solved","status":"solved","ticket_id":"TK-126"}
+16:06
+endpoint.called
+16:06
+endpoint.answered
+16:31
+Called helpdesk_get_ticket
+helpdesk_get_ticket {"ticket_id":"TK-127"}
+16:32
+Called payments_get_order
+payments_get_order {"order_id":"HO-127"}
+16:35
+Called helpdesk_customer_returns
+helpdesk_customer_returns {"customer":"cust-127","days":90}
+16:36
+Called payments_replacement
+payments_replacement {"idempotency_key":"replacement:HO-127:L1","line_id":"L1","order_id":"HO-127"}
+16:36
+Called payments_label
+payments_label {"free":true,"idempotency_key":"label:HO-127:L1/","line_id":"L1","order_id":"HO-127"}
+16:37
+Called helpdesk_reply
+helpdesk_reply {"idempotency_key":"TK-127:reply:HO-127:L1/","text":"Hello,\n\nSorry about the faulty item. We're sending a replacement, and the return label is free. If you'd rather have a refund instead, just reply and let us know.\n\nThis follows our returns policy: R3 (defects covered for 1 year); R5 (return shipping).\n\nHalden Trail Support","ticket_id":"TK-127"}
+16:37
+Called helpdesk_set_status
+helpdesk_set_status {"idempotency_key":"TK-127:status:solved","status":"solved","ticket_id":"TK-127"}
+16:39
+endpoint.called
+16:39
+endpoint.answered
+17:01
+Called helpdesk_get_ticket
+helpdesk_get_ticket {"ticket_id":"TK-128"}
+17:01
+Called payments_get_order
+payments_get_order {"order_id":"HO-128"}
+17:04
+Called helpdesk_customer_returns
+helpdesk_customer_returns {"customer":"cust-128","days":90}
+17:04
+Called payments_refund
+payments_refund {"amount":15000,"idempotency_key":"refund:HO-128:L1/:L1","line_id":"L1","order_id":"HO-128","reason":"Ticket TK-128: refund under R1, R5"}
+17:05
+Called payments_label
+payments_label {"free":false,"idempotency_key":"label:HO-128:L1/","line_id":"L1","order_id":"HO-128"}
+17:05
+Called helpdesk_reply
+helpdesk_reply {"idempotency_key":"TK-128:reply:HO-128:L1/","text":"Hello,\n\nYour return is accepted. We've issued a refund of $150.00 to your original payment method.\n\nThis follows our returns policy: R1 (30-day return window); R5 (return shipping).\n\nHalden Trail Support","ticket_id":"TK-128"}
+17:06
+Called helpdesk_set_status
+helpdesk_set_status {"idempotency_key":"TK-128:status:solved","status":"solved","ticket_id":"TK-128"}
+17:07
+endpoint.called
+17:07
+endpoint.answered
+17:35
+hook.requested
+17:37
+hook.delivered
+18:03
+Called helpdesk_get_ticket
+helpdesk_get_ticket {"ticket_id":"TK-129"}
+18:05
+Called payments_get_order
+payments_get_order {"order_id":"HO-129"}
+18:09
+Called helpdesk_customer_returns
+helpdesk_customer_returns {"customer":"cust-129","days":90}
+18:09
+Called helpdesk_note
+helpdesk_note {"idempotency_key":"TK-129:note:96a82413645c","text":"Handed to a person under R11: legal threat.","ticket_id":"TK-129"}
+18:10
+Called helpdesk_reply
+helpdesk_reply {"idempotency_key":"TK-129:reply:HO-129:L1/","text":"Hello,\n\nThanks for letting us know. A member of our team will look at this personally and get back to you soon.\n\nThis follows our returns policy: R11 (handled by our team).\n\nHalden Trail Support","ticket_id":"TK-129"}
+18:10
+Called helpdesk_set_status
+helpdesk_set_status {"idempotency_key":"TK-129:status:with_person","status":"with_person","ticket_id":"TK-129"}
+18:12
+endpoint.called
+18:12
+endpoint.answered
+18:31
+Called helpdesk_get_ticket
+helpdesk_get_ticket {"ticket_id":"TK-130"}
+18:31
+Called payments_get_order
+payments_get_order {"order_id":"HO-130"}
+18:34
+Called helpdesk_customer_returns
+helpdesk_customer_returns {"customer":"cust-130","days":90}
+18:34
+Called payments_replacement
+payments_replacement {"idempotency_key":"replacement:HO-130:L1","line_id":"L1","order_id":"HO-130"}
+18:35
+Called helpdesk_note
+helpdesk_note {"idempotency_key":"TK-130:note:0cef8003fac6","text":"Replacement out of stock; refunding in full under R3.","ticket_id":"TK-130"}
+18:35
+Called payments_refund
+payments_refund {"amount":1800,"idempotency_key":"refund:HO-130:L1/:L1","line_id":"L1","order_id":"HO-130","reason":"Ticket TK-130: refund under R3, R5"}
+18:36
+Called payments_label
+payments_label {"free":true,"idempotency_key":"label:HO-130:L1/","line_id":"L1","order_id":"HO-130"}
+18:36
+Called helpdesk_reply
+helpdesk_reply {"idempotency_key":"TK-130:reply:HO-130:L1/","text":"Hello,\n\nYour return is accepted. We've issued a refund of $18.00 to your original payment method.\n\nThis follows our returns policy: R3 (defects covered for 1 year); R5 (return shipping).\n\nHalden Trail Support","ticket_id":"TK-130"}
+18:37
+Called helpdesk_set_status
+helpdesk_set_status {"idempotency_key":"TK-130:status:solved","status":"solved","ticket_id":"TK-130"}
+18:39
+endpoint.called
+18:39
+endpoint.answered
+19:01
+Called helpdesk_get_ticket
+helpdesk_get_ticket {"ticket_id":"TK-138"}
+19:01
+Called payments_get_order
+payments_get_order {"order_id":"HO-138"}
+19:04
+Called helpdesk_customer_returns
+helpdesk_customer_returns {"customer":"cust-138","days":90}
+19:04
+Called helpdesk_reply
+helpdesk_reply {"idempotency_key":"TK-138:reply:HO-138:L1/","text":"Hello,\n\nWe're sorry, but we can't accept this return: day 70: past day 60, no return.\n\nThis follows our returns policy: R2 (late returns: store credit or exchange).\n\nHalden Trail Support","ticket_id":"TK-138"}
+19:04
+Called helpdesk_set_status
+helpdesk_set_status {"idempotency_key":"TK-138:status:solved","status":"solved","ticket_id":"TK-138"}
+19:06
+hook.requested
+19:06
+endpoint.called
+19:06
+endpoint.answered
+19:07
+hook.delivered
+20:01
+Called helpdesk_get_ticket
+helpdesk_get_ticket {"ticket_id":"TK-139"}
+20:01
+Called payments_get_order
+payments_get_order {"order_id":"HO-139"}
+20:03
+Called helpdesk_customer_returns
+helpdesk_customer_returns {"customer":"cust-139","days":90}
+20:04
+Called teamchat_request_approval
+teamchat_request_approval {"amount":25200,"channel":"#refund-approvals","idempotency_key":"approval:HO-139:L1/","reason":"Ticket TK-139, order HO-139: refund $252.00 under R1, R5, R10.","subject":"TK-139"}
+20:05
+Called teamchat_request_approval
+teamchat_request_approval {"amount":25200,"channel":"refund-approvals","idempotency_key":"approval:HO-139:L1/:alt","reason":"Ticket TK-139, order HO-139: refund $252.00 under R1, R5, R10.","subject":"TK-139"}
+20:05
+Called helpdesk_note
+helpdesk_note {"idempotency_key":"TK-139:note:3841b5ed5b5a","text":"Refund of $252.00 is above the approval limit; approval ap_5 requested in #refund-approvals (R10).","ticket_id":"TK-139"}
+20:07
+endpoint.called
+20:07
+endpoint.answered
+20:26
+hook.requested
+20:27
+Called payments_get_order
+payments_get_order {"order_id":"HO-139"}
+20:27
+Called helpdesk_get_ticket
+helpdesk_get_ticket {"ticket_id":"TK-139"}
+20:28
+Called payments_refund
+payments_refund {"amount":25200,"idempotency_key":"refund:HO-139:L1/:L1","line_id":"L1","order_id":"HO-139","reason":"Ticket TK-139: refund under R1, R5, R10"}
+20:28
+Called payments_label
+payments_label {"free":false,"idempotency_key":"label:HO-139:L1/","line_id":"L1","order_id":"HO-139"}
+20:29
+Called helpdesk_reply
+helpdesk_reply {"idempotency_key":"TK-139:reply:HO-139:L1/","text":"Hello,\n\nYour return is accepted. We've issued a refund of $252.00 to your original payment method.\n\nThis follows our returns policy: R1 (30-day return window); R5 (return shipping); R10 (approval above the limit).\n\nHalden Trail Support","ticket_id":"TK-139"}
+20:29
+Called helpdesk_set_status
+helpdesk_set_status {"idempotency_key":"TK-139:status:solved","status":"solved","ticket_id":"TK-139"}
+20:31
+hook.delivered
+20:59
+hook.requested
+21:00
+hook.delivered
+21:01
+Called helpdesk_get_ticket
+helpdesk_get_ticket {"ticket_id":"TK-140"}
+21:01
+Called payments_get_order
+payments_get_order {"order_id":"HO-140"}
+21:04
+Called helpdesk_customer_returns
+helpdesk_customer_returns {"customer":"cust-140","days":90}
+21:04
+Called payments_refund
+payments_refund {"amount":400,"idempotency_key":"refund:HO-140:L1/:L1","line_id":"L1","order_id":"HO-140","reason":"Ticket TK-140: refund under R1, R5"}
+21:05
+Called payments_label
+payments_label {"free":false,"idempotency_key":"label:HO-140:L1/","line_id":"L1","order_id":"HO-140"}
+21:05
+Called helpdesk_reply
+helpdesk_reply {"idempotency_key":"TK-140:reply:HO-140:L1/","text":"Hello,\n\nYour return is accepted. We've issued a refund of $4.00 to your original payment method.\n\nThis follows our returns policy: R1 (30-day return window); R5 (return shipping).\n\nHalden Trail Support","ticket_id":"TK-140"}
+21:06
+Called helpdesk_set_status
+helpdesk_set_status {"idempotency_key":"TK-140:status:solved","status":"solved","ticket_id":"TK-140"}
+21:07
+endpoint.called
+21:07
+endpoint.answered
+21:07
+driver.drained
+21:35
+hook.requested
+21:38
+hook.delivered
+01:04
+Called helpdesk_get_ticket
+helpdesk_get_ticket {"ticket_id":"TK-101"}
+01:04
+Called payments_get_order
+payments_get_order {"order_id":"HO-101"}
+01:05
+Called helpdesk_get_ticket
+helpdesk_get_ticket {"ticket_id":"TK-102"}
+01:05
+Called helpdesk_customer_returns
+helpdesk_customer_returns {"customer":"cust-101","days":90}
+01:06
+Called payments_get_order
+payments_get_order {"order_id":"HO-102"}
+01:06
+Called helpdesk_get_ticket
+helpdesk_get_ticket {"ticket_id":"TK-103"}
+01:06
+Called helpdesk_customer_returns
+helpdesk_customer_returns {"customer":"cust-102","days":90}
+01:07
+endpoint.called
+01:07
+endpoint.answered
+01:07
+Called payments_get_order
+payments_get_order {"order_id":"HO-103"}
+01:08
+Called helpdesk_customer_returns
+helpdesk_customer_returns {"customer":"cust-103","days":90}
+01:08
+endpoint.called
+01:08
+endpoint.answered
+01:08
+Called helpdesk_get_ticket
+helpdesk_get_ticket {"ticket_id":"TK-105"}
+01:08
+Called helpdesk_reply
+helpdesk_reply {"idempotency_key":"TK-103:reply:HO-103:L1/","text":"Hello,\n\nThis return is past the refund window, so we can't refund it, but we can offer store credit of $152.00 or an exchange. Just reply with your choice.\n\nThis follows our returns policy: R2 (late returns: store credit or exchange); R5 (return shipping).\n\nHalden Trail Support","ticket_id":"TK-103"}
+01:09
+Called payments_get_order
+payments_get_order {"order_id":"HO-105"}
+01:09
+Called helpdesk_set_status
+helpdesk_set_status {"idempotency_key":"TK-103:status:waiting_on_customer","status":"waiting_on_customer","ticket_id":"TK-103"}
+01:10
+Called helpdesk_customer_returns
+helpdesk_customer_returns {"customer":"cust-105","days":90}
+01:10
+Called helpdesk_get_ticket
+helpdesk_get_ticket {"ticket_id":"TK-109"}
+01:11
+endpoint.called
+01:11
+endpoint.answered
+01:11
+Called payments_get_order
+payments_get_order {"order_id":"HO-109"}
+01:11
+endpoint.called
+01:11
+endpoint.answered
+01:12
+Called helpdesk_customer_returns
+helpdesk_customer_returns {"customer":"cust-109","days":90}
+01:12
+Called helpdesk_get_ticket
+helpdesk_get_ticket {"ticket_id":"TK-117"}
+01:13
+endpoint.called
+01:13
+endpoint.answered
+01:13
+Called payments_get_order
+payments_get_order {"order_id":"HO-117"}
+01:13
+Called helpdesk_customer_returns
+helpdesk_customer_returns {"customer":"cust-117","days":90}
+01:14
+Called helpdesk_reply
+helpdesk_reply {"idempotency_key":"TK-117:reply:HO-117:L1/","text":"Hello,\n\nThis return is past the refund window, so we can't refund it, but we can offer store credit of $37.00 or an exchange. Just reply with your choice.\n\nThis follows our returns policy: R2 (late returns: store credit or exchange); R5 (return shipping).\n\nHalden Trail Support","ticket_id":"TK-117"}
+01:14
+Called helpdesk_get_ticket
+helpdesk_get_ticket {"ticket_id":"TK-124"}
+01:14
+Called helpdesk_set_status
+helpdesk_set_status {"idempotency_key":"TK-117:status:waiting_on_customer","status":"waiting_on_customer","ticket_id":"TK-117"}
+01:15
+Called payments_get_order
+payments_get_order {"order_id":"HO-124"}
+01:16
+Called helpdesk_customer_returns
+helpdesk_customer_returns {"customer":"cust-124","days":90}
+01:16
+endpoint.called
+01:16
+endpoint.answered
+01:18
+endpoint.called
+01:18
+endpoint.answered
+01:18
+driver.drained
+01:18
+Left phase acceptance for grading
+01:18
+Phase grading (entry 1)
+01:18
+Run ended (submitted)
+01:18
+Graded (grader 2.1.0)
