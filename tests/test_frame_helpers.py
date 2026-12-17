@@ -700,3 +700,41 @@ print(json.dumps(out, default=str))
     assert a == {"closure_dates": None, "closed_days": 25, "start": None, "medical": True, "note": "hi", "fee": "10.5"}
     assert b["closure_dates"] == ["2026-11-01", "2026-11-02"] and b["closed_days"] is None
     assert b["start"] == "2026-12-18T09:00:00Z" and b["medical"] is True and b["fee"] == 3
+
+
+def test_hunt4_matching_and_types():
+    sys.path.insert(0, str(FRAME))
+    try:
+        import ctx as C
+    finally:
+        sys.path.remove(str(FRAME))
+    import datetime as _dt
+    d = [{"action": "apply_cancel", "amount": 25.0}]
+    for tool in ("billing.charge", "chargeCustomer", "refund-payment", "issueRefund"):
+        assert C.unpaid_decision(d, [(tool, {})]) is None, tool
+    assert C._fits("array of YYYY-MM-DD strings", [_dt.date(2026, 11, 1)]) == [_dt.date(2026, 11, 1)]
+    assert C._TICKET_KEY.search("email_id") and not C._CHAT_TOOL.search("chat_reply")
+    assert C._CHAT_TOOL.search("teamchat_post")
+
+
+def test_hunt4_unpaid_due_not_repeated_when_paid_now(tmp_path):
+    rules_src = "def decide(facts, config):\n    return {'action': 'apply_cancel', 'amount': 25.0}\n"
+    handler_src = '''
+import rules
+def entity_of(kind, payload):
+    return "e"
+async def handle(kind, payload, ctx):
+    rules.decide({}, {})
+    await ctx.call("membership_cancel", member_id="M1")
+    if ctx.state.get("second"):
+        await ctx.call("billing_charge", member_id="M1", amount=25)
+    ctx.state.put("second", True)
+    return {"status": "handled", "summary": "ok"}
+'''
+    r = _app_run(tmp_path, rules_src, handler_src, [("ticket.created", {"ticket_id": "G1"})],
+                 world_fail=("helpdesk_note",))
+    assert r["out"][0]["status"] == "deferred"
+    r = _app_run(tmp_path, rules_src, handler_src, [("ticket.created", {"ticket_id": "G1"}),
+                                                     ("ticket.created", {"ticket_id": "G1", "event_id": "later"})])
+    assert ["helpdesk_note", "G1"] not in r["calls"]  # charged this time: no hand-over, marker cleared
+    assert all("not moved" not in o["summary"] for o in r["out"])

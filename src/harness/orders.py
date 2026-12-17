@@ -623,8 +623,8 @@ class OrderPipeline:
                     "; failing: " + ", ".join(sorted({f.split('::')[-1] for r in runs_ for f in r["failures"]}))[:300]))
                 passed_n = min((r["passed"] for r in res.get("runs", [])), default=0)
                 # Unpaid money is caught live by the frame: advice for the builder, never a reason to keep building.
-                if res["passed"] and not [x for x in handler_problems if "but moved no money" not in x
-                                          and "no reply to the customer" not in x]:
+                # (a missing customer reply still gets a handler pass: nothing in the frame replies for it)
+                if res["passed"] and not [x for x in handler_problems if "but moved no money" not in x]:
                     return commit
                 if res["passed"]:  # every check passes; only the live path needs work
                     passed_n = max(passed_n, max((r["passed"] for r in res.get("runs", [])), default=0))

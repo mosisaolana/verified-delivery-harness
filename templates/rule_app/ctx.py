@@ -273,12 +273,17 @@ _MOVES_MONEY = re.compile(r"refund|charge|credit|pay|fee|bill|invoice|cancel|fre
 from frame_facts import quarantine_cases  # noqa: E402,F401  (re-exported for the harness and tests)
 
 _IDEM_KEY = re.compile(r"idempoten|^dedupe?_?key$|^request_key$", re.I)
-_TICKET_KEY = re.compile(r"^(ticket|case|conversation)_?id$", re.I)
-_CHAT_TOOL = re.compile(r"team|chat|slack|channel|approv", re.I)
+_TICKET_KEY = re.compile(r"^(ticket|case|conversation|message|email|chat|thread)_?id$", re.I)
+_CHAT_TOOL = re.compile(r"team|slack|channel|approv|staff|internal", re.I)  # staff channels, not customer chat
 # Decisions rules.decide returned in the current delivery (track_decisions; the Ctx of the delivery owns the list).
 DECISIONS: ContextVar[list | None] = ContextVar("DECISIONS", default=None)
 _MONEY_TOOL = re.compile(r"(^|_)(refunds?|charges?|credits?|pay|payments?|payouts?|bill|billing|invoices?|fees?|"
                          r"debits?|capture)(_|$)", re.I)
+def _snake(name: str) -> str:
+    """billing.charge / chargeCustomer / refund-payment -> billing_charge / charge_customer / refund_payment"""
+    return re.sub(r"[.\-\s/]+", "_", re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "_", str(name))).lower()
+
+
 _MONEY_ARG = re.compile(r"amount|fee|price|cost|cents|total|charge|refund|sum|value", re.I)
 _NOT_DONE = re.compile(r"approv|escalat|review|deny|denied|reject|declin|pending|wait|offer|quote|inform|"
                        r"propos|estimat|^reply|^ask|^no_?op|^none$", re.I)
@@ -290,6 +295,8 @@ _NOT_DONE = re.compile(r"approv|escalat|review|deny|denied|reject|declin|pending
 TEXT_FACTS: ContextVar[dict | None] = ContextVar("TEXT_FACTS", default=None)
 _HERE = os.path.dirname(os.path.abspath(__file__))
 _ASKED_NUMBER = re.compile(r"request|asked|want|desir|wish|closed|closure", re.I)
+_ASKED_UNIT = re.compile(r"(^|_)(months?|days?|weeks?|nights?|sessions?|classes?|guests?|seats?|tickets?)($|_)", re.I)
+_RECORD_NUMBER = re.compile(r"member|joined|as_|of_|tenure|age|since|left|remaining|attended|visits?", re.I)
 _NOT_FROM_TEXT = {"kind", "now", "decision", "approval_id", "already_processed", "previous_decision", "event_id",
                   "amount", "run_date"}
 # A customer never sets money or what the records hold about them: amounts, balances, prices, counts used so far.
@@ -313,7 +320,8 @@ def text_fact_fields(kind: str) -> dict[str, str]:
         t = str(schema.get(f, "")).strip().lower()
         if t.startswith(("bool", "true/false")):
             out[f] = "bool"
-        elif t.split(":")[0].split(" ")[0] in _NUMBER_TYPES and _ASKED_NUMBER.search(f):
+        elif t.split(":")[0].split(" ")[0] in _NUMBER_TYPES and (_ASKED_NUMBER.search(f) or (
+                _ASKED_UNIT.search(f) and not _MONEY_OR_RECORD.search(f) and not _RECORD_NUMBER.search(f))):
             out[f] = "number"  # only what the customer asks for (months requested, closed days), never a record
     return out
 
@@ -341,7 +349,8 @@ def _fits(desc: str, v: Any) -> Any:
     if head.startswith(("array", "list")):
         if not isinstance(v, (list, tuple)):
             return None
-        if "yyyy-mm-dd" in head and not all(isinstance(x, str) and _DATE.match(x) for x in v):
+        if "yyyy-mm-dd" in head and not all((isinstance(x, str) and _DATE.match(x)) or hasattr(x, "isoformat")
+                                            for x in v):
             return None
         return v
     first = head.split(" ")[0]
@@ -430,7 +439,8 @@ def unpaid_decision(decisions: list, write_calls: list[tuple[str, dict]]) -> dic
             or d.get("needs_approval") is True:
         return None
     for tool, args in write_calls:
-        if _MONEY_TOOL.search(tool) and not re.search(r"method|card|account|address", tool, re.I):
+        words = _snake(tool)
+        if _MONEY_TOOL.search(words) and not re.search(r"method|card|account|address", words, re.I):
             return None
         for k, v in (args or {}).items():
             if not _MONEY_ARG.search(str(k)):
@@ -600,15 +610,21 @@ class Ctx:
         The first read of the customer's message also reads the other facts of this kind a message can state
         (text_fact_fields); decide() gets those the handler left out."""
         extra = {}
-        if not self._text_read and self.kind and isinstance(text, str) and len(text.split()) >= 3 and \
-                (self._message is None or self._message.strip() in text or text.strip() in self._message):
+        whole = isinstance(text, str) and (self._message is None or self._message.strip() in text)
+        part = isinstance(text, str) and not whole and text.strip() in (self._message or "")
+        if not self._text_read and self.kind and isinstance(text, str) and len(text.split()) >= 3 and (whole or part):
             self._text_read = True
             extra = {k: v for k, v in text_fact_fields(self.kind).items() if k not in fields}
         if not extra:
             return await self._read(text, fields, ref)
-        got = await self._read(text, {**fields, **extra}, ref)
+        if whole:
+            got = await self._read(text, {**fields, **extra}, ref)
+            said = got
+        else:  # a fragment of the message: the extras come from the whole message
+            got = await self._read(text, fields, ref)
+            said = await self._read(self._message or text, extra, ref)
         for k, t in extra.items():
-            v = got.get(k)
+            v = said.get(k)
             if (t == "bool" and v is True) or (t != "bool" and v is not None):  # a bool never said is not False
                 self.text_facts[k] = v
         return {k: got.get(k) for k in fields}

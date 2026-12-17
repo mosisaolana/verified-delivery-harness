@@ -159,6 +159,10 @@ async def deliver(d: Delivery):
             # world (it wanted a field the delivery does not carry). Hand it to a person instead of dropping it.
             reason = ("The app could not handle this request automatically (" + str(res.get("summary", ""))[:200] +
                       "); a team member needs to read and decide it.")
+            _due = state.get(f"unpaid_due:{dkey}")
+            if isinstance(_due, dict):
+                reason += (f" An earlier attempt decided {_due.get('action')} with ${_due.get('amount')} that was "
+                           f"never moved.")
             try:
                 done = await hand_to_person(ctx, kind, payload, reason, dkey)
             except Exception as e:  # noqa: BLE001  not handed over: let the delivery come again (event not recorded)
@@ -172,9 +176,13 @@ async def deliver(d: Delivery):
             else:  # the world offers no way to hand over: say so loudly, keep the handler's own status
                 res = {**res, "summary": f"{res.get('summary', '')} (NOT handed to a person: no hand-over tool)"}
         unpaid = None
-        if not crashed and not handed and res.get("status") != "deferred" and (customer or "approval" in kind):
-            # one message or approval (a scheduled batch has many decisions: the last one says nothing)
-            unpaid = ctx.unpaid() or state.get(f"unpaid_due:{dkey}")  # a retry after a failed hand-over
+        due = state.get(f"unpaid_due:{dkey}")  # a retry after a failed hand-over of unmoved money
+        if not crashed and not handed and res.get("status") != "deferred" and not kind.startswith("schedule"):
+            # one event (a scheduled batch has many decisions: the last one says nothing)
+            unpaid = ctx.unpaid()
+            if unpaid is None and isinstance(due, dict):
+                from ctx import unpaid_decision
+                unpaid = unpaid_decision([due], ctx.write_calls)  # still unmoved this time?
         if unpaid is not None:
             # Safety net (gym rehearsal 11): the decision was a cancel with a $25 fee and the handler only
             # cancelled. Money the rules decided but nobody moved goes to a person, never silently dropped.
@@ -192,14 +200,14 @@ async def deliver(d: Delivery):
                 state.put(f"unpaid_due:{dkey}", {k: unpaid.get(k) for k in ("action", "amount", "rules")})
                 return {"status": "deferred", "summary": f"{res.get('summary', '')}; ${amt} decided but not moved "
                                                          f"and the hand-over failed, will retry: {str(e)[:150]}"}
-            if state.get(f"unpaid_due:{dkey}") is not None:
-                state.put(f"unpaid_due:{dkey}", None)
             if done:
                 res = {**res, "summary": f"{res.get('summary', '')} -> ${amt} decided but not moved: handed to a "
                                          f"person ({'; '.join(done)})"}
             else:
                 res = {**res, "summary": f"{res.get('summary', '')} (${amt} decided but not moved; NOT handed to "
                                          f"a person: no hand-over tool)"}
+        if due is not None and res.get("status") != "deferred":
+            state.put(f"unpaid_due:{dkey}", None)  # this delivery finished: the marker never outlives it
     status = res.get("status") if res.get("status") in ("handled", "deferred", "rejected") else "handled"
     out = {"status": status, "summary": str(res.get("summary", ""))[:2000]}
     if event_id:
