@@ -824,7 +824,9 @@ class OrderPipeline:
                     BuildLoop(None, self.records, self.workdir).handler_smoke, app_dir, mold,
                     {"WORLD_MCP_URL": world_info.get("mcp_url", ""), "APP_TOKEN": world_info.get("app_token", "")})
                 # The text_of advice is for the builder; the gate refuses only what the smoke deliveries showed.
-                probs = [x for x in probs if not x.startswith("handler.py never calls ctx.text_of")]
+                # Unpaid money is caught live too (the frame hands it to a person), so it is advice, not a refusal.
+                probs = [x for x in probs if not x.startswith("handler.py never calls ctx.text_of")
+                         and "but moved no money" not in x]
                 gate["handler_smoke"] = probs or "pass"
                 if probs:
                     gate.update({"passed": False, "policy": "refused: the live path failed its smoke deliveries"})

@@ -30,6 +30,7 @@ import json
 import os
 import re
 import time
+from contextvars import ContextVar
 from typing import Any
 
 import httpx
@@ -270,6 +271,58 @@ _MOVES_MONEY = re.compile(r"refund|charge|credit|pay|fee|bill|invoice|cancel|fre
 
 from frame_facts import quarantine_cases  # noqa: E402,F401  (re-exported for the harness and tests)
 
+# Decisions rules.decide returned in the current delivery (track_decisions; the Ctx of the delivery owns the list).
+DECISIONS: ContextVar[list | None] = ContextVar("DECISIONS", default=None)
+_MONEY_TOOL = re.compile(r"refund|charge|credit|pay|bill|invoice|fee|debit", re.I)
+_NOT_DONE = re.compile(r"approv|escalat|review|deny|denied|reject|declin|hold|pending|wait", re.I)
+
+
+def track_decisions(rules_mod: Any) -> None:
+    """Wrap rules.decide (outermost, before handler imports it) so the frame sees what was decided."""
+    real = getattr(rules_mod, "decide", None)
+    if real is None or getattr(real, "_tracked", False):
+        return
+
+    def decide(facts: dict, config: dict) -> dict:
+        out = real(facts, config)
+        lst = DECISIONS.get()
+        if lst is not None and isinstance(out, dict):
+            lst.append(out)
+        return out
+
+    decide._tracked = True  # type: ignore[attr-defined]
+    decide._merges_pending = getattr(real, "_merges_pending", False)  # type: ignore[attr-defined]
+    rules_mod.decide = decide
+
+
+def _amount(x: Any) -> float | None:
+    try:
+        return float(x) if x is not None and not isinstance(x, bool) else None
+    except (TypeError, ValueError):
+        return None
+
+
+def unpaid_decision(decisions: list, write_calls: list[tuple[str, dict]]) -> dict | None:
+    """Gym rehearsal 11: the decision was cancel with a $25 fee, the handler only cancelled. Returns the last
+    decision when it moves money (amount > 0, a money/cancel/freeze action that is not a hand-over or an approval
+    request) but no write moved it: no billing/payment tool, and no write carrying that amount (dollars or cents)."""
+    if not decisions:
+        return None
+    d = decisions[-1]
+    amt = _amount(d.get("amount"))
+    act = str(d.get("action", ""))
+    if not amt or amt <= 0 or not _MOVES_MONEY.search(act) or _TO_PERSON.search(act) or _NOT_DONE.search(act) \
+            or d.get("needs_approval") is True:
+        return None
+    for tool, args in write_calls:
+        if _MONEY_TOOL.search(tool):
+            return None
+        for v in (args or {}).values():
+            n = _amount(v) if not isinstance(v, str) else _amount(v.strip().lstrip("$") or None)
+            if n is not None and (abs(n - amt) < 0.005 or abs(n - round(amt * 100)) < 0.5):
+                return None
+    return d
+
 
 def _matches_quarantined_case(facts: Any, cases: list[dict]) -> bool:
     if not isinstance(facts, dict) or not cases:
@@ -317,6 +370,10 @@ class Ctx:
         self._last_pending: tuple[str, dict] | None = None
         self._approval_ids: list[str] = []
         self.writes = 0  # world calls that change something (the frame checks a customer message ended in one)
+        self.write_calls: list[tuple[str, dict]] = []
+        self.decisions: list[dict] = []
+        DECISIONS.set(self.decisions)
+        self.id_fix: dict[str, str] = {}  # approval event: approval id -> the customer's ticket id (frame sets it)
         self.seen: list = []  # records read in this delivery (frame_facts fills empty required facts from them)
         try:
             import frame_facts
@@ -325,9 +382,17 @@ class Ctx:
             pass
 
     async def call(self, tool: str, **args: Any) -> Any:
+        if self.id_fix and not READ_TOOL.search(tool) and "approval" not in tool.lower():
+            # Gym rehearsal 11: after an approval the handler replied to "ap-1" (the approval id) as if it were the
+            # ticket. A ticket/message id argument equal to the approval id means the customer's ticket.
+            for k, v in list(args.items()):
+                if isinstance(v, (str, int)) and str(v) in self.id_fix and "approval" not in k.lower() and \
+                        (k.lower().endswith("_id") or k.lower() == "id"):
+                    args[k] = self.id_fix[str(v)]
         out = await self.world.call(tool, **args)
         if not READ_TOOL.search(tool):
             self.writes += 1  # counted only once the world accepted it (a swallowed failure is no action)
+            self.write_calls.append((tool, dict(args)))
         if READ_TOOL.search(tool) and isinstance(out, (dict, list)):
             out = as_record(out)
             self.seen.append(out)
@@ -340,6 +405,10 @@ class Ctx:
                 if self._last_pending and self._last_pending[0] != str(rid):
                     self.state.put(f"pending:{rid}", self._last_pending[1])
         return out
+
+    def unpaid(self) -> dict | None:
+        """The last decision of this delivery if it moves money that no write moved (see unpaid_decision)."""
+        return unpaid_decision(self.decisions, self.write_calls)
 
     @staticmethod
     def key(*parts: Any) -> str:

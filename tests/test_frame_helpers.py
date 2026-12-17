@@ -411,3 +411,53 @@ def test_hunt_matching_and_labels():
     assert frame_facts.quarantine_cases({"test_R6_x": [{"facts": {"kind": "t", "intent": "freeze", "n": 1}}],
                                          "test_R5_y": [{"facts": {"kind": "t", "intent": "cancel"}}]}, ["R6"]) \
         == [{"kind": "t", "intent": "freeze"}]
+
+
+def test_run11_unpaid_fee_goes_to_person_and_approval_id_means_ticket(tmp_path):
+    """Gym rehearsal 11: cancel with a $25 fee only cancelled (no charge); after an approval the reply went to the
+    approval id "ap-1" instead of the ticket."""
+    rules_src = '''
+def decide(facts, config):
+    if facts.get("kind") == "approval.decided":
+        return {"action": "apply_refund", "amount": 125.0, "rules": ["R4"]}
+    if facts.get("ticket_id") == "G9":
+        return {"action": "request_approval", "amount": 125.0, "rules": ["R4"], "needs_approval": True}
+    return {"action": "apply_cancel", "amount": 25.0, "rules": ["R1"]}
+'''
+    handler_src = '''
+import rules
+def entity_of(kind, payload):
+    return str(payload.get("ticket_id") or payload.get("approval_id"))
+async def handle(kind, payload, ctx):
+    if kind == "approval.decided":
+        aid = payload["approval_id"]
+        d = rules.decide({**ctx.pending(aid)["facts"], "kind": kind}, {})
+        await ctx.call("billing_refund", member_id="M4", amount=d["amount"])
+        await ctx.call("helpdesk_reply", ticket_id=aid, text="refunded")
+        return {"status": "handled", "summary": "refunded"}
+    tid = payload["ticket_id"]
+    d = rules.decide({"ticket_id": tid, "kind": kind}, {})
+    if d["action"] == "request_approval":
+        ctx.save_pending("ap-1", {"ticket_id": tid, "member_id": "M4"}, d)
+        await ctx.call("teamchat_request_approval", amount=125)
+        return {"status": "deferred", "summary": "asked"}
+    await ctx.call("membership_cancel", member_id="M1")
+    if tid == "G2":
+        await ctx.call("billing_charge", member_id="M1", amount=d["amount"])
+    if tid == "G3":
+        await ctx.call("membership_cancel_with_fee", member_id="M1", fee_cents=2500)
+    await ctx.call("helpdesk_reply", ticket_id=tid, text="cancelled, a $25 fee applies")
+    return {"status": "handled", "summary": "cancelled"}
+'''
+    r = _app_run(tmp_path, rules_src, handler_src, [
+        ("ticket.created", {"ticket_id": "G1"}), ("ticket.created", {"ticket_id": "G2"}),
+        ("ticket.created", {"ticket_id": "G3"}), ("ticket.created", {"ticket_id": "G9"}),
+        ("approval.decided", {"approval_id": "ap-1", "decision": "approved"})])
+    out = r["out"]
+    assert "not moved" in out[0]["summary"] and "handed to a person" in out[0]["summary"]
+    assert ["helpdesk_note", "G1"] in r["calls"]
+    assert "not moved" not in out[1]["summary"] and "not moved" not in out[2]["summary"]  # charged / fee in cents
+    assert ["helpdesk_note", "G2"] not in r["calls"] and ["helpdesk_note", "G3"] not in r["calls"]
+    assert out[3]["status"] == "deferred" and ["helpdesk_note", "G9"] not in r["calls"]  # approval asked: not unpaid
+    assert ["helpdesk_reply", "G9"] in r["calls"] and ["helpdesk_reply", "ap-1"] not in r["calls"]
+    assert "not moved" not in out[4]["summary"]

@@ -35,6 +35,8 @@ try:  # approval events get the facts saved with the request (see ctx.merge_pend
     from ctx import quarantine_decide
     _q = json.loads((HERE / "quarantine.json").read_text()) if (HERE / "quarantine.json").exists() else {}
     quarantine_decide(_rules, _q.get("rules") or [], _q.get("cases") or [])
+    from ctx import track_decisions
+    track_decisions(_rules)  # outermost: the frame sees the decision the handler acted on
 except ImportError:
     pass
 import handler  # noqa: E402
@@ -104,6 +106,13 @@ async def deliver(d: Delivery):
     kind = d.kind or ""
     customer = bool(CUSTOMER_KIND.search(kind)) and "approval" not in kind
     dkey = _delivery_key(kind, payload, d.request_id)
+    if "approval" in kind and payload.get("approval_id") not in (None, ""):
+        p = ctx.pending(str(payload["approval_id"])) or {}
+        facts = p.get("facts") if isinstance(p.get("facts"), dict) else {}
+        tid = next((facts[k] for k in _ID_KEYS[:-2] + ("conversation_id",) if facts.get(k) not in (None, "")), None)
+        if tid is not None and str(tid) != str(payload["approval_id"]):
+            ctx.id_fix = {str(payload["approval_id"]): str(tid)}
+        ctx.seen.clear()  # pending() above was the frame's own look, not the handler's
     async with locks[entity]:
         try:
             res = await handler.handle(kind, payload, ctx)
@@ -158,6 +167,26 @@ async def deliver(d: Delivery):
                                                        f"({'; '.join(done)})"}
             else:  # the world offers no way to hand over: say so loudly, keep the handler's own status
                 res = {**res, "summary": f"{res.get('summary', '')} (NOT handed to a person: no hand-over tool)"}
+        unpaid = ctx.unpaid() if not crashed and res.get("status") != "deferred" else None
+        if unpaid is not None:
+            # Safety net (gym rehearsal 11): the decision was a cancel with a $25 fee and the handler only
+            # cancelled. Money the rules decided but nobody moved goes to a person, never silently dropped.
+            amt = unpaid.get("amount")
+            target = payload
+            if "approval" in kind:
+                target = {**((ctx.pending(str(payload.get("approval_id", ""))) or {}).get("facts") or {}), **payload}
+            reason = (f"The rules decided {unpaid.get('action')} with ${amt} (rules {unpaid.get('rules')}), but the "
+                      f"app moved no money for it. A team member needs to check and charge/refund ${amt}.")
+            try:
+                done = await hand_to_person(ctx, kind, target, reason, "unpaid:" + dkey)
+            except Exception as e:  # noqa: BLE001
+                log.exception("hand-over failed")
+                done = []
+                res = {**res, "summary": f"{res.get('summary', '')}; UNPAID ${amt} and hand-over failed: "
+                                         f"{str(e)[:150]}"}
+            if done:
+                res = {**res, "summary": f"{res.get('summary', '')} -> ${amt} decided but not moved: handed to a "
+                                         f"person ({'; '.join(done)})"}
     status = res.get("status") if res.get("status") in ("handled", "deferred", "rejected") else "handled"
     out = {"status": status, "summary": str(res.get("summary", ""))[:2000]}
     if event_id:

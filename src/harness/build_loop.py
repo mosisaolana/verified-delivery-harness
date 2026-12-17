@@ -227,7 +227,10 @@ interface, and the world's tool list with input schemas. Write three files:
    ctx.key(business ids...) - never from the request id - so a repeated request or duplicate event changes nothing.
    The world's field names are unknown unless a tool description lists them: get the customer's message ONLY with
    ctx.text_of(ticket) (never ticket.get("<guessed name>")), and read every other record field with
-   ctx.pick(record, "<name>", "<other likely spellings>"...). Label the message with ctx.read whenever the text
+   ctx.pick(record, "<name>", "<other likely spellings>"...). Perform EVERY part of the decision: a decision whose
+   "amount" is above 0 moves that money with the world's billing/payment tool even when its action is a cancel,
+   freeze or booking (a cancel with a $25 fee is membership cancel AND a $25 charge; replying "a fee applies"
+   without charging it is a wrong outcome). Label the message with ctx.read whenever the text
    is not empty and the request type is not already a field of the ticket; a ticket whose type cannot be read
    goes to a person with a note saying so.
    A delivery payload may carry ONLY an id (e.g. {"ticket_id": "G1"}): fetch the ticket, then the member/customer
@@ -237,7 +240,8 @@ interface, and the world's tool list with input schemas. Write three files:
    Above an approval limit: request approval, ctx.save_pending(approval_id, facts, decision) with the approval id
    THE WORLD'S TOOL RETURNED (the approval event carries that id, not one you make up), return "deferred";
    when the approval event arrives, p = ctx.pending(approval_id) and call
-   rules.decide({**p["facts"], **event_facts, "kind": kind}) so the stored amount and target come back (check
+   rules.decide({**p["facts"], **event_facts, "kind": kind}) so the stored amount and target come back; reply to
+   and update the CUSTOMER'S ticket from p["facts"] (its ticket id), never the approval id (check
    ctx.state.put_if_absent so it happens once). Before decide, set facts["already_processed"] =
    ctx.already_processed(business key, e.g. "approval:<id>" or "cancel:<member>:<date>"); after acting,
    ctx.mark_processed(that key). For approval events also set facts["previous_decision"] =
@@ -800,6 +804,12 @@ class BuildLoop:
                                 "Fetch what the delivery does not carry with the read tools; a ticket you cannot "
                                 "read or decide must still be handed to a person (note + status, or an "
                                 "escalation tool)")
+            elif r.get("unpaid"):
+                u = r["unpaid"]
+                problems.append(f"{r['kind']} {json.dumps(r['payload'])}: decided {u.get('action')} with amount "
+                                f"{u.get('amount')} but moved no money (writes {r.get('writes')}). Charge or refund "
+                                "the decided amount with the world's billing/payment tool as well as the action "
+                                "itself (a cancel with a fee = cancel AND charge)")
             elif customer and r.get("status") == "rejected":
                 problems.append(f"{r['kind']} {json.dumps(r['payload'])}: answered rejected ({r.get('summary')}); "
                                 f"reads {r.get('reads')}, writes {r.get('writes')}")

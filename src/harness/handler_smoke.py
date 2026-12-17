@@ -26,6 +26,12 @@ async def main(samples_path: str) -> None:
     from ctx import Ctx  # noqa: E402  (the product's frame)
     from state import State
     from worldapi import WorldAPI
+    try:
+        import rules
+        from ctx import track_decisions
+        track_decisions(rules)  # before handler imports decide: the smoke sees what was decided
+    except ImportError:
+        pass
     import handler
 
     class Shadow(WorldAPI):
@@ -63,6 +69,9 @@ async def main(samples_path: str) -> None:
             out.update({"status": "error", "error": f"{type(e).__name__}: {e}"[:300],
                         "trace": traceback.format_exc()[-800:]})
         out.update({"writes": [w["tool"] for w in world.writes], "reads": [r["tool"] for r in world.reads]})
+        unpaid = ctx.unpaid() if hasattr(ctx, "unpaid") and out.get("status") != "error" else None
+        if unpaid:
+            out["unpaid"] = {k: unpaid.get(k) for k in ("action", "amount", "rules")}
         print(json.dumps(out, default=str), flush=True)
 
 
