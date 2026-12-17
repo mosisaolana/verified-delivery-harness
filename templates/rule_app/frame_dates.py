@@ -19,7 +19,18 @@ from datetime import date, datetime, timedelta, timezone
 
 class Day(date):
     """A date that also equals its "YYYY-MM-DD" string, so a check comparing a helper's result with the app's
-    string output (or the other way round) compares the day, not the type."""
+    string output (or the other way round) compares the day, not the type. Day("2025-03-01") and Day(a_date) work
+    too (gym rehearsal 5: six builds in a row crashed on dates.Day(now) with a string)."""
+
+    def __new__(cls, *args, **kw):
+        if len(args) == 1 and not kw:
+            x = args[0]
+            if isinstance(x, date):
+                return date.__new__(cls, x.year, x.month, x.day)
+            if isinstance(x, str):
+                v = date.fromisoformat(x.strip()[:10])
+                return date.__new__(cls, v.year, v.month, v.day)
+        return date.__new__(cls, *args, **kw)
 
     def _o(self, other):
         if isinstance(other, str):

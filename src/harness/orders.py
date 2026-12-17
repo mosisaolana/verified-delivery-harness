@@ -493,6 +493,7 @@ class OrderPipeline:
 
         deadline = time.time() + float(os.environ.get("HARNESS_BUILD_DEADLINE_S", "900"))
         last_mode, last_best, stale_repairs, repair_history = "", -1, 0, []
+        rebuild_gave_nothing = False
         handler_problems: list[str] = []
         force_dispute = False
         world_env = getattr(loop, "world_env", None)
@@ -525,7 +526,13 @@ class OrderPipeline:
                 handler_problems = best.get("handler_problems") or []
             rules_green = best["commit"] is not None and best["failing"] == []
             n_fail = len(best["failing"] or [])
-            many = n_fail > max(8, 0.25 * best.get("total", 0)) and not (prefer_repair and n == 1)
+            if last_mode == "build" and best["passed"] <= last_best:
+                # A full rebuild did not beat the best attempt: more rebuilds tend to repeat the same mistake
+                # (gym rehearsal 5: six full builds failed the same 11-13 checks on one crash, while targeted
+                # repairs of that code reached 48/48 for v2). Repair the best attempt from now on.
+                rebuild_gave_nothing = True
+            many = (n_fail > max(8, 0.25 * best.get("total", 0)) and not (prefer_repair and n == 1)
+                    and not rebuild_gave_nothing)
             if last_mode == "repair":
                 if best["passed"] <= last_best:
                     stale_repairs += 1

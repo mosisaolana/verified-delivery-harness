@@ -98,3 +98,10 @@ def test_approval_event_decide_gets_the_saved_request_facts(tmp_path):
     mod.decide({"kind": "approval.decided", "approval_id": "ap-1", "decision": "approved", "amount": None}, {})
     assert seen["amount"] == 125.0 and seen["member_id"] == "M4" and seen["decision"] == "approved"
     assert "action" not in seen
+
+
+def test_day_accepts_a_string_or_a_date():
+    from datetime import date
+    assert dates.Day("2025-03-01") == "2025-03-01"
+    assert dates.Day(date(2025, 3, 1)) == dates.Day(2025, 3, 1)
+    assert dates.iso(dates.add_days(dates.Day("2025-03-01"), 30)) == "2025-03-31"
