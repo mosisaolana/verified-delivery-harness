@@ -666,3 +666,36 @@ def test_hunt3_unpaid_matching():
     assert C.unpaid_decision(d, [("update_payment_method", {})])
     assert C.unpaid_decision(d, [("billing_charge", {"amount": 10})]) is None
     assert C.unpaid_decision(d, [("membership_freeze", {"fee_cents": 1000})]) is None
+
+
+def test_run16_facts_that_do_not_fit_their_type_are_missing(tmp_path):
+    """Gym rehearsal 16: closure_dates (array of YYYY-MM-DD) arrived as ["25 days in November"]; the rules
+    counted 1 day and refunded $5 at once instead of $125 after approval."""
+    import json as _j
+    import shutil
+    import subprocess
+    for f in FRAME.iterdir():
+        if f.is_file():
+            shutil.copy(f, tmp_path / f.name)
+    (tmp_path / "mold.json").write_text(_j.dumps({"facts_schema": {
+        "closure_dates": "array of YYYY-MM-DD strings: dates closed", "closed_days": "number: days",
+        "start": "string YYYY-MM-DD or null: start", "medical": "bool: medical", "note": "string: free text",
+        "fee": "number: fee"}}))
+    (tmp_path / "rules.py").write_text("def decide(facts, config):\n    return {'action': 'x', 'f': dict(facts)}\n")
+    script = '''
+import json, decimal, ctx as C, rules
+C.track_decisions(rules)
+out = []
+for f in [{"closure_dates": ["25 days in November"], "closed_days": "25", "start": "unknown", "medical": "yes",
+           "note": "hi", "fee": decimal.Decimal("10.5")},
+          {"closure_dates": ["2026-11-01", "2026-11-02"], "closed_days": "25 days", "start": "2026-12-18T09:00:00Z",
+           "medical": True, "fee": 3}]:
+    out.append(rules.decide(f, {})["f"])
+print(json.dumps(out, default=str))
+'''
+    p = subprocess.run([sys.executable, "-c", script], cwd=tmp_path, capture_output=True, text=True, timeout=60)
+    assert p.stdout.strip(), p.stderr[-2000:]
+    a, b = _j.loads(p.stdout.strip().splitlines()[-1])
+    assert a == {"closure_dates": None, "closed_days": 25, "start": None, "medical": True, "note": "hi", "fee": "10.5"}
+    assert b["closure_dates"] == ["2026-11-01", "2026-11-02"] and b["closed_days"] is None
+    assert b["start"] == "2026-12-18T09:00:00Z" and b["medical"] is True and b["fee"] == 3

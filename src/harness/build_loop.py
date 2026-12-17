@@ -60,6 +60,8 @@ PART 2 keys (you are given part 1): facts_schema, facts_by_kind, decision_schema
   medical freeze with a doctor's note is free": a default that sends such freezes to staff to verify the note
   contradicts her; put the doubt in open_questions instead). "money": true when the rule decides an amount, an approval, or whether money
   moves (these checks must always pass before release).
+  A count a rule uses (closed days, months asked for) is itself a fact of type number, never a list of dates
+  to count: a customer writes "closed for 25 days", not 25 dates.
 "parameters": {"name": {"value": ..., "rule": "R?", "default": true|false, "source": {...} or null}} - every number
   a policy change could touch. Date limits follow the frame's convention ("within the first N months" = before
   start + N months; "within N days" includes day N); if the people said otherwise, add "<name>_inclusive": true/false.

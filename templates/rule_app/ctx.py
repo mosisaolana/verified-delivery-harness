@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import numbers
 import os
 import re
 import time
@@ -317,6 +318,62 @@ def text_fact_fields(kind: str) -> dict[str, str]:
     return out
 
 
+_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}")
+_SCHEMA: dict | None = None
+
+
+def _schema() -> dict:
+    global _SCHEMA
+    if _SCHEMA is None:
+        try:
+            _SCHEMA = json.load(open(os.path.join(_HERE, "mold.json"), encoding="utf-8")).get("facts_schema") or {}
+        except (OSError, ValueError, AttributeError):
+            _SCHEMA = {}
+    return _SCHEMA if isinstance(_SCHEMA, dict) else {}
+
+
+def _fits(desc: str, v: Any) -> Any:
+    """v checked against the mold's facts_schema description; returns the value to use (None when it does not
+    fit). Gym rehearsal 16: closure_dates ("array of YYYY-MM-DD strings") arrived as ["25 days in November"]; the
+    rules counted one closed day and refunded $5 instead of $125 (above the approval limit)."""
+    d = desc.strip().lower()
+    head = d.split(":")[0]
+    if head.startswith(("array", "list")):
+        if not isinstance(v, (list, tuple)):
+            return None
+        if "yyyy-mm-dd" in head and not all(isinstance(x, str) and _DATE.match(x) for x in v):
+            return None
+        return v
+    first = head.split(" ")[0]
+    if first in _NUMBER_TYPES:
+        if isinstance(v, numbers.Number) and not isinstance(v, bool):
+            return v
+        return _as_number(v.strip()) if isinstance(v, str) else None
+    if first in ("bool", "boolean"):
+        if isinstance(v, bool):
+            return v
+        if isinstance(v, str) and v.strip().lower() in ("true", "false", "yes", "no"):
+            return v.strip().lower() in ("true", "yes")
+        return bool(v) if isinstance(v, int) and v in (0, 1) else None
+    if "yyyy-mm-dd" in head and first in ("string", "str", "date"):
+        return v if (isinstance(v, str) and _DATE.match(v)) or hasattr(v, "isoformat") else None
+    return v
+
+
+def check_facts(facts: dict) -> dict:
+    """Facts that do not fit their declared type (mold facts_schema) become None, so the rules treat them as
+    missing (ask / hand over) instead of computing money from them. Changes the dict in place; returns what
+    it dropped."""
+    dropped = {}
+    for k, desc in _schema().items():
+        if k in facts and facts[k] is not None and isinstance(desc, str):
+            v = _fits(desc, facts[k])
+            if v is None:
+                dropped[k] = facts[k]
+            facts[k] = v
+    return dropped
+
+
 def _fill_from_seen(field: str) -> Any:
     try:
         from frame_facts import fill_from_seen
@@ -338,6 +395,10 @@ def track_decisions(rules_mod: Any) -> None:
                        and _fill_from_seen(k) is None}  # a record's value wins (missing_required fills it)
             if missing:
                 facts.update(missing)  # in place: the handler's dict (saved as pending facts) keeps them too
+        if isinstance(facts, dict) and not str(facts.get("kind", "")).startswith("schedule"):
+            bad = check_facts(facts)
+            if bad:
+                print(f"facts dropped (do not fit the mold's types): {bad}", flush=True)
         out = real(facts, config)
         lst = DECISIONS.get()
         if lst is not None and isinstance(out, dict):
