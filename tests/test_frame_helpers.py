@@ -293,3 +293,15 @@ def test_records_read_live_answer_a_guessed_field_name():
     assert t["requester_email"] == "ana@x.com"
     assert t.get("member_status") is None and t.get("member_id") is None   # status / id never by last word
     assert t.get("created_at", "x") == "x"
+
+
+def test_numeric_text_facts_become_numbers_for_decide(tmp_path):
+    import types
+    from ctx import _as_number, merge_pending_into_decide
+    from state import State
+    assert _as_number("2") == 2 and _as_number(2.5) == 2.5 and _as_number("two") is None and _as_number(True) is None
+    seen = {}
+    mod = types.SimpleNamespace(decide=lambda f, c: seen.update(f) or {})
+    merge_pending_into_decide(mod, State(str(tmp_path / "s.db"), "t"))
+    mod.decide({"kind": "ticket.created", "requested_months": "2", "ticket_id": "123", "now": "2026-12-18"}, {})
+    assert seen["requested_months"] == 2 and seen["ticket_id"] == "123" and seen["now"] == "2026-12-18"

@@ -144,6 +144,8 @@ def merge_pending_into_decide(rules_mod: Any, state: State) -> None:
         return
 
     def decide(facts: dict, config: dict) -> dict:
+        if isinstance(facts, dict):
+            numbers_in_facts(facts)
         if isinstance(facts, dict) and "approval" in str(facts.get("kind", "")) and facts.get("approval_id"):
             p = state.get(f"pending:{facts['approval_id']}")
             if isinstance(p, dict):
@@ -194,6 +196,32 @@ def as_record(x: Any) -> Any:
     if isinstance(x, list):
         return [as_record(v) for v in x]
     return x
+
+
+_NUMBER_TYPES = {"number", "int", "integer", "float", "decimal", "num"}
+_NUM = re.compile(r"^\s*-?\d+(\.\d+)?\s*$")
+_NOT_NUMBER_KEY = re.compile(r"(^|_)(id|ids|code|phone|zip|postcode|email|at|date|time|year_id|ref|number_text)$", re.I)
+
+
+def _as_number(val: Any) -> Any:
+    """A model's answer for a number field: 2, "2", "2.5" -> 2, 2, 2.5; anything else -> None."""
+    if isinstance(val, bool):
+        return None
+    if isinstance(val, (int, float)):
+        return val
+    if isinstance(val, str) and _NUM.match(val):
+        f = float(val)
+        return int(f) if f.is_integer() and "." not in val else f
+    return None
+
+
+def numbers_in_facts(facts: dict) -> dict:
+    """Facts whose value is a numeric string ("2", "25") become numbers before rules.decide sees them (gym
+    rehearsal 10: requested_months "2" + 2 crashed the freeze rule). Ids, codes, dates and contacts stay text."""
+    for k, v in list(facts.items()):
+        if isinstance(v, str) and _NUM.match(v) and not _NOT_NUMBER_KEY.search(str(k)):
+            facts[k] = _as_number(v)
+    return facts
 
 
 _OTHER = re.compile(r"^(other|unknown|none|unclear|misc|general|n/?a)$", re.I)
@@ -339,6 +367,7 @@ class Ctx:
 
     async def read(self, text: str, fields: dict[str, Any], ref: str = "") -> dict[str, Any]:
         """fields: {name: [allowed values]} or {name: "bool"} or {name: "string"}.
+        Also {name: "number"} (int/float/integer): the answer comes back as a number, or None.
         Returns a dict with exactly those names; invalid values become None (or False for bool)."""
         cache = f"read:{hashlib.sha256((text + json.dumps(fields, sort_keys=True)).encode()).hexdigest()[:20]}"
         hit = self.state.get(cache)
@@ -375,6 +404,8 @@ class Ctx:
                         out[k] = val if val in v else None
                     elif v == "bool":
                         out[k] = bool(val) if isinstance(val, bool) else False
+                    elif str(v).lower() in _NUMBER_TYPES:
+                        out[k] = _as_number(val)
                     else:
                         out[k] = str(val)[:500] if val is not None else None
             except Exception as e:  # noqa: BLE001

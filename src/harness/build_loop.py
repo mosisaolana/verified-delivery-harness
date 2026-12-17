@@ -223,7 +223,7 @@ interface, and the world's tool list with input schemas. Write three files:
 2. handler.py - async def handle(kind: str, payload: dict, ctx) -> {"status": "handled"|"deferred"|"rejected",
    "summary": str} and def entity_of(kind, payload) -> str. It gathers facts from the payload and world tools
    (await ctx.call(tool, **args)), reads customer text only through await ctx.read(text, {field: [allowed values] |
-   "bool" | "string"}, ref), calls rules.decide, then performs the decided actions with idempotency keys from
+   "bool" | "number" | "string"}, ref), calls rules.decide, then performs the decided actions with idempotency keys from
    ctx.key(business ids...) - never from the request id - so a repeated request or duplicate event changes nothing.
    The world's field names are unknown unless a tool description lists them: get the customer's message ONLY with
    ctx.text_of(ticket) (never ticket.get("<guessed name>")), and read every other record field with
