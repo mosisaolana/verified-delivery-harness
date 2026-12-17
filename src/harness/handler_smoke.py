@@ -70,7 +70,8 @@ async def main(samples_path: str) -> None:
             out.update({"status": "error", "error": f"{type(e).__name__}: {e}"[:300],
                         "trace": traceback.format_exc()[-800:]})
         out.update({"writes": [w["tool"] for w in world.writes], "reads": [r["tool"] for r in world.reads]})
-        unpaid = ctx.unpaid() if hasattr(ctx, "unpaid") and out.get("status") != "error" else None
+        unpaid = ctx.unpaid() if hasattr(ctx, "unpaid") and out.get("status") not in ("error", "deferred") \
+            and not str(s["kind"]).startswith("schedule") else None
         if unpaid:
             out["unpaid"] = {k: unpaid.get(k) for k in ("action", "amount", "rules")}
         print(json.dumps(out, default=str), flush=True)

@@ -106,6 +106,7 @@ async def deliver(d: Delivery):
     kind = d.kind or ""
     customer = bool(CUSTOMER_KIND.search(kind)) and "approval" not in kind
     dkey = _delivery_key(kind, payload, d.request_id)
+    handed = False
     ctx.kind = kind
     if "approval" in kind and payload.get("approval_id") not in (None, ""):
         p = ctx.pending(str(payload["approval_id"])) or {}
@@ -164,12 +165,16 @@ async def deliver(d: Delivery):
                 log.exception("hand-over failed")
                 return {"status": "deferred", "summary": f"{res.get('summary', '')}; hand-over to a person failed, "
                                                          f"will retry: {str(e)[:200]}"}
+            handed = True
             if done:
                 res = {"status": "handled", "summary": f"{res.get('summary', '')} -> handed to a person "
                                                        f"({'; '.join(done)})"}
             else:  # the world offers no way to hand over: say so loudly, keep the handler's own status
                 res = {**res, "summary": f"{res.get('summary', '')} (NOT handed to a person: no hand-over tool)"}
-        unpaid = ctx.unpaid() if not crashed and res.get("status") != "deferred" else None
+        unpaid = None
+        if not crashed and not handed and res.get("status") != "deferred" and (customer or "approval" in kind):
+            # one message or approval (a scheduled batch has many decisions: the last one says nothing)
+            unpaid = ctx.unpaid() or state.get(f"unpaid_due:{dkey}")  # a retry after a failed hand-over
         if unpaid is not None:
             # Safety net (gym rehearsal 11): the decision was a cancel with a $25 fee and the handler only
             # cancelled. Money the rules decided but nobody moved goes to a person, never silently dropped.
@@ -183,8 +188,12 @@ async def deliver(d: Delivery):
                 done = await hand_to_person(ctx, kind, target, reason, "unpaid:" + dkey)
             except Exception as e:  # noqa: BLE001  not handed over: the delivery comes again (event not recorded)
                 log.exception("hand-over failed")
+                # remembered: on the retry the handler may decide "already done" with no amount
+                state.put(f"unpaid_due:{dkey}", {k: unpaid.get(k) for k in ("action", "amount", "rules")})
                 return {"status": "deferred", "summary": f"{res.get('summary', '')}; ${amt} decided but not moved "
                                                          f"and the hand-over failed, will retry: {str(e)[:150]}"}
+            if state.get(f"unpaid_due:{dkey}") is not None:
+                state.put(f"unpaid_due:{dkey}", None)
             if done:
                 res = {**res, "summary": f"{res.get('summary', '')} -> ${amt} decided but not moved: handed to a "
                                          f"person ({'; '.join(done)})"}

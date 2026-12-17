@@ -230,7 +230,8 @@ interface, and the world's tool list with input schemas. Write three files:
    ctx.key(business ids...) - never from the request id - so a repeated request or duplicate event changes nothing.
    The world's field names are unknown unless a tool description lists them: get the customer's message ONLY with
    ctx.text_of(ticket) (never ticket.get("<guessed name>")), and read every other record field with
-   ctx.pick(record, "<name>", "<other likely spellings>"...). Perform EVERY part of the decision: a decision whose
+   ctx.pick(record, "<name>", "<other likely spellings>"...). Perform EVERY part of a decision you carry out: a
+   performed action (not an escalation, approval request, denial or offer, whose amount is only information) whose
    "amount" is above 0 moves that money with the world's billing/payment tool even when its action is a cancel,
    freeze or booking (a cancel with a $25 fee is membership cancel AND a $25 charge; replying "a fee applies"
    without charging it is a wrong outcome). Label the message with ctx.read whenever the text

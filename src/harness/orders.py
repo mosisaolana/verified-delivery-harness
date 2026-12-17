@@ -622,7 +622,8 @@ class OrderPipeline:
                     f" ({time.time() - t0:.0f}s)" + ("" if res["passed"] else
                     "; failing: " + ", ".join(sorted({f.split('::')[-1] for r in runs_ for f in r["failures"]}))[:300]))
                 passed_n = min((r["passed"] for r in res.get("runs", [])), default=0)
-                if res["passed"] and not handler_problems:
+                # Unpaid money is caught live by the frame: advice for the builder, never a reason to keep building.
+                if res["passed"] and not [x for x in handler_problems if "but moved no money" not in x]:
                     return commit
                 if res["passed"]:  # every check passes; only the live path needs work
                     passed_n = max(passed_n, max((r["passed"] for r in res.get("runs", [])), default=0))

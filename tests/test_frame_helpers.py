@@ -621,3 +621,48 @@ def test_run14_idempotency_key_scoped_by_tool(tmp_path):
     assert seen == [("membership_cancel", "membership_cancel:cancel_fee:G1:M1"),
                     ("billing_charge", "billing_charge:cancel_fee:G1:M1"),
                     ("billing_charge", "billing_charge:cancel_fee:G1:M1"), ("get_member", "x")]
+
+
+def test_hunt3_nets(tmp_path):
+    """Bug hunt 3: one hand-over per message, unpaid remembered across a failed hand-over, schedules skipped."""
+    rules_src = ("def decide(facts, config):\n"
+                 "    return {'action': 'apply_cancel', 'amount': 25.0}\n")
+    handler_src = '''
+import rules
+def entity_of(kind, payload):
+    return "e"
+async def handle(kind, payload, ctx):
+    t = payload.get("ticket_id")
+    if ctx.state.get("done:" + str(t)):
+        return {"status": "handled", "summary": "already done"}
+    rules.decide({}, {})
+    if t != "G0":
+        await ctx.call("membership_cancel", member_id="M1", days=25)
+    ctx.state.put("done:" + str(t), True)
+    return {"status": "handled", "summary": "ok"}
+'''
+    r = _app_run(tmp_path, rules_src, handler_src, [("ticket.created", {"ticket_id": "G0"}),
+                                                     ("schedule.renewals", {"run": 1})])
+    assert [c for c in r["calls"] if c[1] == "G0"].count(["helpdesk_note", "G0"]) == 1  # one hand-over, not two
+    assert "not moved" not in r["out"][1]["summary"]  # a scheduled batch is not checked
+    assert "not moved" not in r["out"][0]["summary"]
+    (tmp_path / "s.db").unlink()
+    r = _app_run(tmp_path, rules_src, handler_src, [("ticket.created", {"ticket_id": "G1"})],
+                 world_fail=("helpdesk_note",))
+    assert r["out"][0]["status"] == "deferred"
+    r = _app_run(tmp_path, rules_src, handler_src, [("ticket.created", {"ticket_id": "G1"})])
+    assert "not moved" in r["out"][0]["summary"] and ["helpdesk_note", "G1"] in r["calls"]  # remembered on retry
+
+
+def test_hunt3_unpaid_matching():
+    sys.path.insert(0, str(FRAME))
+    try:
+        import ctx as C
+    finally:
+        sys.path.remove(str(FRAME))
+    d = [{"action": "apply_freeze", "amount": 10.0}]
+    assert C.unpaid_decision(d, [("membership_freeze", {"days": 10})])  # days=10 is not $10
+    assert C.unpaid_decision(d, [("send_feedback_form", {})])  # 'feedback' is not a fee tool
+    assert C.unpaid_decision(d, [("update_payment_method", {})])
+    assert C.unpaid_decision(d, [("billing_charge", {"amount": 10})]) is None
+    assert C.unpaid_decision(d, [("membership_freeze", {"fee_cents": 1000})]) is None

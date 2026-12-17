@@ -272,10 +272,13 @@ _MOVES_MONEY = re.compile(r"refund|charge|credit|pay|fee|bill|invoice|cancel|fre
 from frame_facts import quarantine_cases  # noqa: E402,F401  (re-exported for the harness and tests)
 
 _IDEM_KEY = re.compile(r"idempoten|^dedupe?_?key$|^request_key$", re.I)
-_TICKET_KEY = re.compile(r"^(ticket|message|email|chat|case|conversation|thread)_?id$", re.I)
+_TICKET_KEY = re.compile(r"^(ticket|case|conversation)_?id$", re.I)
+_CHAT_TOOL = re.compile(r"team|chat|slack|channel|approv", re.I)
 # Decisions rules.decide returned in the current delivery (track_decisions; the Ctx of the delivery owns the list).
 DECISIONS: ContextVar[list | None] = ContextVar("DECISIONS", default=None)
-_MONEY_TOOL = re.compile(r"refund|charge|credit|pay|bill|invoice|fee|debit", re.I)
+_MONEY_TOOL = re.compile(r"(^|_)(refunds?|charges?|credits?|pay|payments?|payouts?|bill|billing|invoices?|fees?|"
+                         r"debits?|capture)(_|$)", re.I)
+_MONEY_ARG = re.compile(r"amount|fee|price|cost|cents|total|charge|refund|sum|value", re.I)
 _NOT_DONE = re.compile(r"approv|escalat|review|deny|denied|reject|declin|pending|wait|offer|quote|inform|"
                        r"propos|estimat|^reply|^ask|^no_?op|^none$", re.I)
 
@@ -285,6 +288,7 @@ _NOT_DONE = re.compile(r"approv|escalat|review|deny|denied|reject|declin|pending
 # "doctor's note attached", so a medical freeze was charged $10 like a normal one.
 TEXT_FACTS: ContextVar[dict | None] = ContextVar("TEXT_FACTS", default=None)
 _HERE = os.path.dirname(os.path.abspath(__file__))
+_ASKED_NUMBER = re.compile(r"request|asked|want|desir|wish|closed|closure", re.I)
 _NOT_FROM_TEXT = {"kind", "now", "decision", "approval_id", "already_processed", "previous_decision", "event_id",
                   "amount", "run_date"}
 # A customer never sets money or what the records hold about them: amounts, balances, prices, counts used so far.
@@ -308,8 +312,8 @@ def text_fact_fields(kind: str) -> dict[str, str]:
         t = str(schema.get(f, "")).strip().lower()
         if t.startswith(("bool", "true/false")):
             out[f] = "bool"
-        elif t.split(":")[0].split(" ")[0] in _NUMBER_TYPES:
-            out[f] = "number"
+        elif t.split(":")[0].split(" ")[0] in _NUMBER_TYPES and _ASKED_NUMBER.search(f):
+            out[f] = "number"  # only what the customer asks for (months requested, closed days), never a record
     return out
 
 
@@ -365,9 +369,11 @@ def unpaid_decision(decisions: list, write_calls: list[tuple[str, dict]]) -> dic
             or d.get("needs_approval") is True:
         return None
     for tool, args in write_calls:
-        if _MONEY_TOOL.search(tool):
+        if _MONEY_TOOL.search(tool) and not re.search(r"method|card|account|address", tool, re.I):
             return None
-        for v in (args or {}).values():
+        for k, v in (args or {}).items():
+            if not _MONEY_ARG.search(str(k)):
+                continue
             n = _amount(v) if not isinstance(v, str) else _amount(v.strip().lstrip("$") or None)
             if n is not None and (abs(n - amt) < 0.005 or abs(n - round(amt * 100)) < 0.5):
                 return None
@@ -437,7 +443,7 @@ class Ctx:
             pass
 
     async def call(self, tool: str, **args: Any) -> Any:
-        if self.id_fix and not READ_TOOL.search(tool) and "approval" not in tool.lower():
+        if self.id_fix and not READ_TOOL.search(tool) and not _CHAT_TOOL.search(tool):
             # Gym rehearsal 11: after an approval the handler replied to "ap-1" (the approval id) as if it were the
             # ticket. A ticket/message id argument equal to the approval id means the customer's ticket.
             for k, v in list(args.items()):
@@ -477,7 +483,7 @@ class Ctx:
 
     def save_pending(self, approval_id: str, facts: dict, decision: dict | None = None) -> None:
         """Store what an approval is for, so the approval event can finish it (amount, member, target...)."""
-        facts = {**{k: v for k, v in self.text_facts.items() if (facts or {}).get(k) is None}, **(facts or {})}
+        facts = {**(facts or {}), **{k: v for k, v in self.text_facts.items() if (facts or {}).get(k) is None}}
         data = {"facts": facts, "decision": decision or {}}
         self.state.put(f"pending:{approval_id}", data)
         self._last_pending = (str(approval_id), data)
@@ -534,7 +540,7 @@ class Ctx:
         (text_fact_fields); decide() gets those the handler left out."""
         extra = {}
         if not self._text_read and self.kind and isinstance(text, str) and len(text.split()) >= 3 and \
-                (self._message is None or text.strip() == self._message.strip()):
+                (self._message is None or self._message.strip() in text or text.strip() in self._message):
             self._text_read = True
             extra = {k: v for k, v in text_fact_fields(self.kind).items() if k not in fields}
         if not extra:
