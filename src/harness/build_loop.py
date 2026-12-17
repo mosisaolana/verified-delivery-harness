@@ -55,7 +55,10 @@ PART 2 keys (you are given part 1): facts_schema, facts_by_kind, decision_schema
   (one mold rule per client rule; split one only as R3a, R3b) so the ids are stable and traceable to the client.
   ONE rule per business clause: when a later answer refines or confirms a rule you already have (a formula, a
   boundary, an exemption), amend that rule's text instead of adding a new id. If you still write a separate rule
-  for the same clause, give it "refines": "<id of the rule it restates>". "money": true when the rule decides an amount, an approval, or whether money
+  for the same clause, give it "refines": "<id of the rule it restates>". A default (no source) only fills a gap the
+  people left; it never adds a condition, check, approval or hand-over to an outcome a person stated (Maya said "a
+  medical freeze with a doctor's note is free": a default that sends such freezes to staff to verify the note
+  contradicts her; put the doubt in open_questions instead). "money": true when the rule decides an amount, an approval, or whether money
   moves (these checks must always pass before release).
 "parameters": {"name": {"value": ..., "rule": "R?", "default": true|false, "source": {...} or null}} - every number
   a policy change could touch. Date limits follow the frame's convention ("within the first N months" = before

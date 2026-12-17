@@ -271,6 +271,7 @@ _MOVES_MONEY = re.compile(r"refund|charge|credit|pay|fee|bill|invoice|cancel|fre
 
 from frame_facts import quarantine_cases  # noqa: E402,F401  (re-exported for the harness and tests)
 
+_IDEM_KEY = re.compile(r"idempoten|^dedupe?_?key$|^request_key$", re.I)
 _TICKET_KEY = re.compile(r"^(ticket|message|email|chat|case|conversation|thread)_?id$", re.I)
 # Decisions rules.decide returned in the current delivery (track_decisions; the Ctx of the delivery owns the list).
 DECISIONS: ContextVar[list | None] = ContextVar("DECISIONS", default=None)
@@ -442,6 +443,13 @@ class Ctx:
             for k, v in list(args.items()):
                 if isinstance(v, (str, int)) and str(v) in self.id_fix and _TICKET_KEY.search(k):
                     args[k] = self.id_fix[str(v)]
+        if not READ_TOOL.search(tool):
+            # Gym rehearsal 14: the handler cancelled and charged the fee under the SAME idempotency key; the world
+            # keeps one key space for all tools, so the charge came back as a replay and was never made. A key
+            # names one action of one tool: scope it by tool (deterministic, so a retry still replays).
+            for k, v in list(args.items()):
+                if _IDEM_KEY.search(k) and isinstance(v, str) and v and not v.startswith(f"{tool}:"):
+                    args[k] = f"{tool}:{v}"
         out = await self.world.call(tool, **args)
         if not READ_TOOL.search(tool):
             self.writes += 1  # counted only once the world accepted it (a swallowed failure is no action)

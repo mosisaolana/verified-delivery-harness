@@ -592,3 +592,32 @@ async def handle(kind, payload, ctx):
         ("approval.decided", {"approval_id": "ap-5", "decision": "approved"})], world_fail=("helpdesk_note",))
     assert r["out"][0]["status"] == "deferred" and "will retry" in r["out"][0]["summary"]
     assert ["resolve_request", "T0"] in r["calls"]  # ticket_id rewritten; request_id kept (not checked by helper)
+
+
+def test_run14_idempotency_key_scoped_by_tool(tmp_path):
+    """Gym rehearsal 14: cancel and fee charge shared one idempotency key; the world replayed the charge (never
+    made). Keys are scoped by tool, deterministically (a retry still replays)."""
+    import asyncio as _a
+    sys.path.insert(0, str(FRAME))
+    try:
+        import ctx as C
+        from state import State
+        seen = []
+
+        class W:
+            async def call(self, tool, **a):
+                seen.append((tool, a.get("idempotency_key")))
+                return {"ok": True}
+        c = C.Ctx(W(), State(str(tmp_path / "s.db"), "t"), {}, None, "r")
+
+        async def go():
+            await c.call("membership_cancel", member_id="M1", idempotency_key="cancel_fee:G1:M1")
+            await c.call("billing_charge", member_id="M1", amount=25, idempotency_key="cancel_fee:G1:M1")
+            await c.call("billing_charge", member_id="M1", amount=25, idempotency_key="cancel_fee:G1:M1")
+            await c.call("get_member", member_id="M1", idempotency_key="x")
+        _a.run(go())
+    finally:
+        sys.path.remove(str(FRAME))
+    assert seen == [("membership_cancel", "membership_cancel:cancel_fee:G1:M1"),
+                    ("billing_charge", "billing_charge:cancel_fee:G1:M1"),
+                    ("billing_charge", "billing_charge:cancel_fee:G1:M1"), ("get_member", "x")]
