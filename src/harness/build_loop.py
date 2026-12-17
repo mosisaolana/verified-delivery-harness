@@ -246,6 +246,11 @@ interface, and the world's tool list with input schemas. Write three files:
    it names, with the world's read tools; never require a field in the payload that a read tool can supply. A
    customer message is never answered "rejected": if the ticket or member cannot be found or a read fails for
    good, hand it to a person (note + status, or an escalation tool) and return "handled".
+   Replies: every customer message and every approval outcome ends with a reply to the customer, signed as the
+   client asked (a config parameter for the signature, used in EVERY reply). The reply states what was done and
+   the exact amounts (a cancellation fee, a refund, a freeze charge); a hand-over or an approval request gets a
+   short holding reply (a person will follow up / the refund is awaiting approval); after the approval event,
+   reply again with the outcome.
    The approval tool is ONLY for money above an approval limit: never use it to escalate, hand over or flag a
    contradiction (an "approval" with amount 0 pings the approvers and comes back as an approval event with nothing
    to approve); hand over with the escalation tool, or a note + status.
@@ -822,6 +827,12 @@ class BuildLoop:
                                 f"{u.get('amount')} but moved no money (writes {r.get('writes')}). Charge or refund "
                                 "the decided amount with the world's billing/payment tool as well as the action "
                                 "itself (a cancel with a fee = cancel AND charge)")
+            if customer and r.get("writes") and r.get("status") != "error" and \
+                    not any(re.search(r"reply|respond|email|send_message|message_customer|notify", w, re.I)
+                            for w in r["writes"]):
+                problems.append(f"{r['kind']} {json.dumps(r['payload'])}: no reply to the customer (writes "
+                                f"{r.get('writes')}). Every customer message gets a signed reply, a holding reply "
+                                "when it is handed over or awaits approval")
             if customer and r.get("status") == "rejected":
                 problems.append(f"{r['kind']} {json.dumps(r['payload'])}: answered rejected ({r.get('summary')}); "
                                 f"reads {r.get('reads')}, writes {r.get('writes')}")

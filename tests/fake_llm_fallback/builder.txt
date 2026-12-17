@@ -20,6 +20,8 @@ async def handle(kind, payload, ctx):
     try:  # every customer message ends with an action in the world (this test world may not have the tool)
         await ctx.call("helpdesk_note", ticket_id=str(payload.get("ticket_id")), body="seen",
                        idempotency_key=ctx.key("note", payload.get("ticket_id")))
+        await ctx.call("helpdesk_reply", ticket_id=str(payload.get("ticket_id")), body="Thanks - Front Desk",
+                       idempotency_key=ctx.key("reply", payload.get("ticket_id")))
     except Exception:
         pass
     d = rules.decide({"fee": payload.get("fee", 0), "account_age_days": payload.get("account_age_days", 0), "now": ctx.now}, ctx.config)

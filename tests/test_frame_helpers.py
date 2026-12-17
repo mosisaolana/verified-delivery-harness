@@ -48,6 +48,7 @@ def test_smoke_flags_a_handler_that_guesses_the_text_field(tmp_path):
         "async def handle(kind, payload, ctx):\n"
         "    t = payload.get('message_text')\n"
         "    await ctx.call('helpdesk_note', ticket_id='x', body='staff', idempotency_key='k')\n"
+        "    await ctx.call('helpdesk_reply', ticket_id='x', body='hi', idempotency_key='r')\n"
         "    return {'status': 'handled', 'summary': 'staff'}\n")
     mold = {"delivery_kinds": [{"kind": "ticket.created", "payload_fields": ["ticket_id"]}]}
     probs = BuildLoop(None, None, tmp_path).handler_smoke(tmp_path, mold)
