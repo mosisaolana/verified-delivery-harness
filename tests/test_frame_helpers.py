@@ -46,7 +46,9 @@ def test_smoke_flags_a_handler_that_guesses_the_text_field(tmp_path):
     (tmp_path / "handler.py").write_text(
         "def entity_of(kind, payload):\n    return 'x'\n\n"
         "async def handle(kind, payload, ctx):\n"
-        "    t = payload.get('message_text')\n    return {'status': 'handled', 'summary': 'staff'}\n")
+        "    t = payload.get('message_text')\n"
+        "    await ctx.call('helpdesk_note', ticket_id='x', body='staff', idempotency_key='k')\n"
+        "    return {'status': 'handled', 'summary': 'staff'}\n")
     mold = {"delivery_kinds": [{"kind": "ticket.created", "payload_fields": ["ticket_id"]}]}
     probs = BuildLoop(None, None, tmp_path).handler_smoke(tmp_path, mold)
     assert any("ctx.text_of" in p for p in probs), probs
@@ -105,3 +107,74 @@ def test_day_accepts_a_string_or_a_date():
     assert dates.Day("2025-03-01") == "2025-03-01"
     assert dates.Day(date(2025, 3, 1)) == dates.Day(2025, 3, 1)
     assert dates.iso(dates.add_days(dates.Day("2025-03-01"), 30)) == "2025-03-31"
+
+
+def test_smoke_flags_a_handler_that_does_nothing_with_a_ticket(tmp_path):
+    from harness.build_loop import BuildLoop
+    import shutil
+    for f in FRAME.iterdir():
+        if f.is_file():
+            shutil.copy(f, tmp_path / f.name)
+    (tmp_path / "config.json").write_text("{}")
+    (tmp_path / "rules.py").write_text("def decide(facts, config):\n    return {}\n")
+    (tmp_path / "handler.py").write_text(  # gym rehearsal 6
+        "def entity_of(kind, payload):\n    return 'x'\n\n"
+        "async def handle(kind, payload, ctx):\n    _ = ctx.text_of(payload)\n"
+        "    if not payload.get('member_id'):\n"
+        "        return {'status': 'handled', 'summary': 'Missing ticket_id or member_id'}\n"
+        "    return {'status': 'handled', 'summary': 'ok'}\n")
+    mold = {"delivery_kinds": [{"kind": "ticket.created", "payload_fields": ["ticket_id"]}]}
+    probs = BuildLoop(None, None, tmp_path).handler_smoke(tmp_path, mold)
+    assert any("without any action" in p for p in probs), probs
+
+
+def test_frame_hands_a_ticket_to_a_person_when_the_handler_does_nothing(tmp_path):
+    """Gym rehearsal 6: every ticket ended "handled" with nothing done. app.py now hands such a ticket over."""
+    import shutil
+    import subprocess
+    for f in FRAME.iterdir():
+        if f.is_file():
+            shutil.copy(f, tmp_path / f.name)
+    (tmp_path / "config.json").write_text("{}")
+    (tmp_path / "rules.py").write_text("def decide(facts, config):\n    return {}\n")
+    (tmp_path / "handler.py").write_text(
+        "def entity_of(kind, payload):\n    return payload.get('ticket_id', '')\n\n"
+        "async def handle(kind, payload, ctx):\n"
+        "    if payload.get('dup'):\n        return {'status': 'handled', 'summary': 'duplicate'}\n"
+        "    if payload.get('act'):\n"
+        "        await ctx.call('helpdesk_reply', ticket_id=payload['ticket_id'], body='hi', idempotency_key='k')\n"
+        "        return {'status': 'handled', 'summary': 'replied'}\n"
+        "    if payload.get('crash'):\n        raise KeyError('member_id')\n"
+        "    return {'status': 'handled', 'summary': 'Missing ticket_id or member_id'}\n")
+    script = '''
+import asyncio, json
+import app
+calls = []
+class W:
+    schemas = {"helpdesk_note": {"properties": {"ticket_id": {}, "body": {}, "idempotency_key": {}},
+                                 "required": ["ticket_id", "body"]},
+               "helpdesk_set_status": {"properties": {"ticket_id": {}, "status": {}}, "required": ["ticket_id", "status"]},
+               "helpdesk_reply": {}, "billing_refund": {}}
+    async def load_schemas(self): pass
+    async def call(self, tool, **a):
+        calls.append([tool, a.get("ticket_id"), a.get("status")]); return {"ok": True}
+app.world = W()
+async def go():
+    out = []
+    for i, p in enumerate([{"ticket_id": "G1"}, {"ticket_id": "G2", "act": 1}, {"ticket_id": "G2", "dup": 1},
+                           {"ticket_id": "G3", "crash": 1}]):
+        r = await app.deliver(app.Delivery(request_id=f"r{i}", kind="ticket.created", payload=p))
+        out.append(r["summary"])
+    print(json.dumps({"calls": calls, "out": out}))
+asyncio.run(go())
+'''
+    p = subprocess.run([sys.executable, "-c", script], cwd=tmp_path, capture_output=True, text=True, timeout=60,
+                       env={**__import__("os").environ, "APP_STATE_DB": str(tmp_path / "s.db"), "WORLD_MCP_URL": ""})
+    res = __import__("json").loads(p.stdout.strip().splitlines()[-1]) if p.stdout.strip() else p.stderr
+    assert isinstance(res, dict), res
+    calls = res["calls"]
+    assert ["helpdesk_note", "G1", None] in calls and ["helpdesk_set_status", "G1", "escalated"] in calls, calls
+    assert not [c for c in calls if c[1] == "G2" and c[0] != "helpdesk_reply"], calls  # acted, and its duplicate
+    assert ["helpdesk_note", "G3", None] in calls, calls                               # a crash is handed over too
+    assert "handed to a person" in res["out"][0] and res["out"][1] == "replied" and res["out"][2] == "duplicate"
+    assert not [c for c in calls if c[0] == "billing_refund"]

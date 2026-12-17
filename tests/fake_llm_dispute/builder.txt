@@ -17,6 +17,11 @@ async def handle(kind, payload, ctx):
     if not kind.startswith("ticket"):
         return {"status": "handled", "summary": f"no action for {kind}"}
     _text = ctx.text_of(payload)  # the customer's words (unused by these rules)
+    try:  # every customer message ends with an action in the world (this test world may not have the tool)
+        await ctx.call("helpdesk_note", ticket_id=str(payload.get("ticket_id")), body="seen",
+                       idempotency_key=ctx.key("note", payload.get("ticket_id")))
+    except Exception:
+        pass
     d = rules.decide({"fee": payload.get("fee", 0), "account_age_days": payload.get("account_age_days", 0), "now": ctx.now}, ctx.config)
     return {"status": "deferred" if d["needs_approval"] else "handled", "summary": f"{d['action']} {d['amount']}"}
 === END ===

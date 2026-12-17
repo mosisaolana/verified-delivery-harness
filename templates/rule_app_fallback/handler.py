@@ -93,7 +93,7 @@ async def handle(kind: str, payload: dict, ctx) -> dict:
     for tool, step in handover_plan(ctx.world.schemas):
         args = _args(ctx.world.schemas.get(tool), payload, REASON, key, step)
         if args is not None:
-            await ctx.world.call(tool, **args)
+            await ctx.call(tool, **args)  # through ctx: the frame counts it as an action
             done.append(f"{step} via {tool}")
     if done:
         ctx.state.put(f"done:{key}", True)

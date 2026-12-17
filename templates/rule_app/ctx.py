@@ -120,6 +120,9 @@ def _pick(record: dict, names, exact: bool, depth: int) -> Any:
 
 
 _DECISION_ONLY = {"action", "status", "rules", "reason", "reply_text", "needs_approval", "idempotency_key"}
+READ_TOOL = re.compile(r"^(get|read|list|search|lookup|find|fetch|query|describe|view|show)(_|$)|"
+                       r"_(get|read|list|search|lookup|find|fetch|query|describe|view|show)(_|$)", re.I)
+
 _EVENT_OWN = {"kind", "now", "decision", "approval_id", "already_processed", "previous_decision", "event_id"}
 
 
@@ -158,8 +161,11 @@ class Ctx:
         self.log: list[str] = []
         self._last_pending: tuple[str, dict] | None = None
         self._approval_ids: list[str] = []
+        self.writes = 0  # world calls that change something (the frame checks a customer message ended in one)
 
     async def call(self, tool: str, **args: Any) -> Any:
+        if not READ_TOOL.search(tool):
+            self.writes += 1
         out = await self.world.call(tool, **args)
         if "approval" in tool.lower() and re.search(r"request|ask|create|open|post|send", tool, re.I):
             # The approval event names the id the WORLD gave; a handler that saved its pending facts under its own

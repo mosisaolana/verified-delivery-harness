@@ -30,7 +30,8 @@ from .records import Records, utc_now
 
 ROOT = Path(__file__).resolve().parents[2]
 FRAME_DIR = ROOT / "templates" / "rule_app"
-FRAME_FILES = ("app.py", "ctx.py", "state.py", "worldapi.py", "frame_facts.py", "frame_dates.py")
+FRAME_FILES = ("app.py", "ctx.py", "state.py", "worldapi.py", "frame_facts.py", "frame_dates.py",
+               "frame_handover.py")
 
 # ------------------------------------------------------------------ prompts
 ANALYST_FOLLOWUP = """You are the analyst of a software delivery team. A client wants an app. You have the client's
@@ -786,6 +787,14 @@ class BuildLoop:
             if r.get("status") == "error":
                 problems.append(f"{r['kind']} {json.dumps(r['payload'])}: handler raised {r.get('error')} "
                                 f"{r.get('trace', '')[-300:]}")
+            elif customer and r.get("status") != "deferred" and not r.get("writes"):
+                # Gym rehearsal 6: the handler required member_id in the delivery (it carries only the ticket id)
+                # and returned "handled" having done nothing; every ticket was dropped.
+                problems.append(f"{r['kind']} {json.dumps(r['payload'])}: finished '{r.get('status')}' "
+                                f"({r.get('summary')}) without any action in the world (reads {r.get('reads')}). "
+                                "Fetch what the delivery does not carry with the read tools; a ticket you cannot "
+                                "read or decide must still be handed to a person (note + status, or an "
+                                "escalation tool)")
             elif customer and r.get("status") == "rejected":
                 problems.append(f"{r['kind']} {json.dumps(r['payload'])}: answered rejected ({r.get('summary')}); "
                                 f"reads {r.get('reads')}, writes {r.get('writes')}")
