@@ -178,3 +178,65 @@ asyncio.run(go())
     assert ["helpdesk_note", "G3", None] in calls, calls                               # a crash is handed over too
     assert "handed to a person" in res["out"][0] and res["out"][1] == "replied" and res["out"][2] == "duplicate"
     assert not [c for c in calls if c[0] == "billing_refund"]
+
+
+def test_quarantined_rule_hands_its_cases_to_a_person(tmp_path):
+    """Gym rehearsal 7: one failing money check refused the app; now that rule is quarantined instead."""
+    import shutil
+    import subprocess
+    for f in FRAME.iterdir():
+        if f.is_file():
+            shutil.copy(f, tmp_path / f.name)
+    (tmp_path / "config.json").write_text("{}")
+    (tmp_path / "quarantine.json").write_text('{"rules": ["R6"]}')
+    (tmp_path / "rules.py").write_text(
+        "def decide(facts, config):\n"
+        "    if facts.get('intent') == 'freeze':\n        return {'action': 'reply', 'rules': ['R6']}\n"
+        "    return {'action': 'apply_cancel', 'amount': 25.0, 'rules': ['R5']}\n")
+    (tmp_path / "handler.py").write_text(
+        "import rules\n\ndef entity_of(kind, payload):\n    return payload.get('ticket_id', '')\n\n"
+        "async def handle(kind, payload, ctx):\n"
+        "    try:\n        d = rules.decide({'kind': kind, 'intent': payload.get('intent')}, ctx.config)\n"
+        "    except Exception:\n        return {'status': 'handled', 'summary': 'swallowed'}\n"
+        "    await ctx.call('membership_' + d['action'], ticket_id=payload['ticket_id'], idempotency_key='k')\n"
+        "    return {'status': 'handled', 'summary': d['action']}\n")
+    script = '''
+import asyncio, json
+import app
+calls = []
+class W:
+    schemas = {"helpdesk_note": {"properties": {"ticket_id": {}, "body": {}}, "required": ["ticket_id", "body"]},
+               "helpdesk_set_status": {"properties": {"ticket_id": {}, "status": {}}, "required": ["ticket_id", "status"]}}
+    async def load_schemas(self): pass
+    async def call(self, tool, **a):
+        calls.append([tool, a.get("ticket_id")]); return {"ok": True}
+app.world = W()
+async def go():
+    out = []
+    for i, p in enumerate([{"ticket_id": "G6", "intent": "freeze"}, {"ticket_id": "G1", "intent": "cancel"}]):
+        out.append((await app.deliver(app.Delivery(request_id=f"r{i}", kind="ticket.created", payload=p)))["summary"])
+    print(json.dumps({"calls": calls, "out": out}))
+asyncio.run(go())
+'''
+    p = subprocess.run([sys.executable, "-c", script], cwd=tmp_path, capture_output=True, text=True, timeout=60,
+                       env={**__import__("os").environ, "APP_STATE_DB": str(tmp_path / "s.db"), "WORLD_MCP_URL": ""})
+    res = __import__("json").loads(p.stdout.strip().splitlines()[-1]) if p.stdout.strip() else p.stderr
+    assert isinstance(res, dict), res
+    assert ["helpdesk_note", "G6"] in res["calls"] and ["membership_reply", "G6"] not in res["calls"], res
+    assert ["membership_apply_cancel", "G1"] in res["calls"] and "quarantined" in res["out"][0], res
+
+
+def test_gate_releases_with_a_quarantined_money_rule(tmp_path):
+    from harness.gate import run_gate
+    suite = tmp_path / "checks"
+    suite.mkdir()
+    (suite / "test_rules.py").write_text("\n".join(
+        [f"def test_R5_ok_{i}():\n    assert True\n" for i in range(19)] + ["def test_R6_bad():\n    assert False\n"]))
+
+    class Rec:
+        def _append(self, *a):
+            pass
+    g = run_gate(Rec(), "p", "v1", tmp_path, suite, 1, None, ["R5", "R6"], 0.9)
+    assert g["passed"] and g["quarantined_rules"] == ["R6"], g
+    g = run_gate(Rec(), "p", "v1", tmp_path, suite, 1, None, ["R6"], 0.9)  # the only money rule: refused
+    assert not g["passed"], g

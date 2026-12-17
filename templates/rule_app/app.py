@@ -17,7 +17,7 @@ from typing import Any
 from fastapi import FastAPI
 from pydantic import BaseModel
 
-from ctx import Ctx
+from ctx import Ctx, RuleQuarantined
 from frame_handover import hand_to_person
 from state import State
 from worldapi import WorldAPI, WorldCallError
@@ -31,6 +31,9 @@ try:  # approval events get the facts saved with the request (see ctx.merge_pend
     import rules as _rules
     from ctx import merge_pending_into_decide
     merge_pending_into_decide(_rules, state)  # before handler imports it, so `from rules import decide` is wrapped too
+    from ctx import quarantine_decide
+    _q = json.loads((HERE / "quarantine.json").read_text()) if (HERE / "quarantine.json").exists() else {}
+    quarantine_decide(_rules, _q.get("rules") or [])
 except ImportError:
     pass
 import handler  # noqa: E402
@@ -73,16 +76,20 @@ async def deliver(d: Delivery):
         except WorldCallError as e:
             log.exception("service error")
             return {"status": "deferred", "summary": f"service error, will retry: {str(e)[:200]}"}
-        except Exception as e:  # noqa: BLE001  a crash must not drop a customer's message
-            log.exception("handler crashed")
+        except (Exception, RuleQuarantined) as e:  # noqa: BLE001  a crash or quarantined rule must not drop a message
+            log.exception("handler stopped")
             if not customer:
                 raise
-            res = {"status": "handled", "summary": f"app error {type(e).__name__}: {str(e)[:200]}"}
+            res = {"status": "handled", "summary": f"{type(e).__name__}: {str(e)[:200]}"}
+            crashed = True
+        else:
+            crashed = False
         if not isinstance(res, dict):
             res = {"status": "handled", "summary": str(res)[:500]}
-        if ctx.writes:
+        if ctx.writes and not crashed:
             state.put(f"acted:{entity}", True)
-        elif customer and res.get("status") != "deferred" and state.get(f"acted:{entity}") is None:
+        if customer and (crashed or (not ctx.writes and res.get("status") != "deferred"
+                                     and state.get(f"acted:{entity}") is None)):
             # Safety net (gym rehearsal 6): the handler finished a customer message without doing anything in the
             # world (it wanted a field the delivery does not carry). Hand it to a person instead of dropping it.
             reason = ("The app could not handle this request automatically (" + str(res.get("summary", ""))[:200] +

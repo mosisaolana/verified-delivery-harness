@@ -160,8 +160,10 @@ mold's facts_schema and decision_schema. Rules:
   refunded (waived, exempt, free); null only for decisions with no money question at all.
 - "rules" in a decision lists every rule that decided any part of the outcome, including a rule that decided an
   amount is zero or waived, and the rule behind a no-action outcome. Put a citation assert LAST in a test, after
-  the action and amount asserts. A computed amount of 0 means
-  the no-money outcome, never a money action of 0.
+  the action and amount asserts. A computed amount of 0 for an action
+  that ONLY moves money (refund, charge, credit, payment) means the no-money outcome, never a money action of 0;
+  an action that also changes something else (a freeze, a cancellation, a booking) stays that action with amount
+  0.0 (a free medical freeze is still apply_freeze with 0.0).
 - Check only fields named in decision_schema. Compare money with round(x, 2).
 - Money must never exceed what the rules allow: add at least one test per money rule that checks an upper bound.
 - No network, no files, no randomness. Plain asserts.
@@ -192,8 +194,10 @@ interface, and the world's tool list with input schemas. Write three files:
    Every decision's "rules" lists EVERY rule that decided any part of the outcome: the rule for the action, the
    rule that set the amount, and also rules that decided an amount is zero, waived or not charged (e.g. a fee rule
    that does not apply because of time or an exemption is still cited), and the rule behind a no-op / no-action /
-   reply outcome. A money action whose amount comes out as 0 or less
-   is not a money action: return the mold's no-money outcome for that rule instead (and move nothing).
+   reply outcome. An action that ONLY moves money (refund, charge, credit,
+   payment) whose amount comes out as 0 or less is not a money action: return the mold's no-money outcome for that
+   rule instead (and move nothing). An action that also changes something else (freeze, cancel, booking) stays
+   that action with amount 0.0 when it is free (a free medical freeze is apply_freeze with 0.0, never a reply).
    Duplicates: when facts.get("already_processed") is true return the mold's duplicate/no-op decision and move no
    money; when facts.get("previous_decision") is set and differs from facts["decision"], it is a contradiction:
    follow the mold (usually escalate), never a duplicate. decide() keeps no state of its own and never parses
@@ -260,7 +264,7 @@ Frame conventions the fix must follow: date rules use ONLY frame_dates (dates.wi
 EARLIER date first and is False at exactly N months; a "`at` is before `start`" error means swapped arguments; dates.within_days includes day N;
 a change order applies iff dates.on_or_after(facts.get("opened_at") or facts["now"], config.get("change_effective_from")),
 never a string comparison); 0 is a value (test `is None`), and a computed amount
-of 0 gives the no-money outcome; facts.get("already_processed") -> duplicate no-op; facts.get("previous_decision")
+of 0 on an action that only moves money gives the no-money outcome (a free freeze/cancel stays that action, 0.0); facts.get("already_processed") -> duplicate no-op; facts.get("previous_decision")
 different from facts["decision"] -> contradiction (not a duplicate); numbers come from their own fact fields,
 never from free text; cite every rule that decided the action, amount or date; when a rule decides a fee or
 refund, "amount" is a number (0.0 when waived/exempt/free), never null.

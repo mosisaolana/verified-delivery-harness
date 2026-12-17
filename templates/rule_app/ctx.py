@@ -152,6 +152,40 @@ def merge_pending_into_decide(rules_mod: Any, state: State) -> None:
     rules_mod.decide = decide
 
 
+class RuleQuarantined(BaseException):
+    """A customer decision cites a rule the release gate quarantined; the frame hands the request to a person.
+    A BaseException so a handler's own `except Exception` cannot swallow it and act anyway."""
+
+
+_TO_PERSON = re.compile(r"escalat|staff|person|human|hand_?over|hand_?off|pass_to|manual|review|ask|request_info|"
+                        r"duplicate|no_?op|ignore", re.I)
+
+
+def quarantine_decide(rules_mod: Any, rule_ids: list[str]) -> None:
+    """Wrap rules.decide: a decision for a customer message that cites a quarantined rule and is not already a
+    hand-over raises RuleQuarantined (app.py hands the message to a person). Approval events and scheduled jobs
+    are not touched (they finish what a person or an earlier decision started)."""
+    real = getattr(rules_mod, "decide", None)
+    q = {str(r) for r in rule_ids or []}
+    if real is None or not q:
+        return
+
+    def decide(facts: dict, config: dict) -> dict:
+        out = real(facts, config)
+        kind = str((facts or {}).get("kind", "")) if isinstance(facts, dict) else ""
+        if "approval" in kind or kind.startswith("schedule") or not isinstance(out, dict):
+            return out
+        cited = {str(r) for r in (out.get("rules") or [])} if isinstance(out.get("rules"), list) else set()
+        hit = sorted(cited & q)
+        if hit and not _TO_PERSON.search(str(out.get("action", ""))):
+            raise RuleQuarantined(f"rule {', '.join(hit)} is quarantined in this release (its checks failed); "
+                                  f"the decision {out.get('action')} is left to a person")
+        return out
+
+    decide._merges_pending = getattr(real, "_merges_pending", False)  # type: ignore[attr-defined]
+    rules_mod.decide = decide
+
+
 class Ctx:
     def __init__(self, world: WorldAPI, state: State, config: dict, now: str | None, request_id: str):
         self.world, self.state, self.config, self.now, self.request_id = world, state, config, now, request_id

@@ -802,6 +802,9 @@ class OrderPipeline:
             money = [r.get("id") for r in mold.get("rules", []) if isinstance(r, dict) and r.get("money")]
             gate = await asyncio.to_thread(run_gate, self.records, pid, version, app_dir, suite, 2, None, money,
                                            float(os.environ.get("HARNESS_MIN_PASS_RATE", "0.9")))
+            # The running app reads this: decisions citing a quarantined rule go to a person (frame app.py).
+            (app_dir / "quarantine.json").write_text(json.dumps({"rules": gate.get("quarantined_rules") or [],
+                                                                 "version": version}) + "\n")
             if gate["passed"] and (app_dir / "handler.py").exists():
                 # The live path too: handler.py on minimal-shape deliveries against a shadow world.
                 probs = await asyncio.to_thread(

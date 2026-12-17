@@ -114,8 +114,19 @@ def run_gate(records: Records, product_id: str, version: str, version_dir: Path,
         money_fail = [f for f in failing if any(f.startswith(f"test_{r}_") for r in (money_rules or []))
                       and f not in cite_only]
         worst = min(o["passed"] / max(1, o["passed"] + o["failed"]) for o in outs)
+        q_rules = sorted({r for f in money_fail for r in (money_rules or []) if f.startswith(f"test_{r}_")})
+        max_q = int(os.environ.get("HARNESS_MAX_QUARANTINE", "2"))
         if not money_fail and worst >= min_pass_rate and all(o["passed"] > 0 for o in outs):
             result.update({"passed": True, "policy": f"money checks all pass; pass rate {worst:.2f} >= {min_pass_rate}",
+                           "known_failures": failing, "citation_only": sorted(cite_only & set(failing))})
+        elif (money_fail and len(q_rules) <= max_q and len(q_rules) < len(set(money_rules or []))
+              and worst >= min_pass_rate and all(o["passed"] > 0 for o in outs)):
+            # Gym rehearsal 7: one failing money check (R6) refused the whole app, and the safe fallback sent all
+            # six tickets to staff. Instead the app goes live with that rule QUARANTINED: any customer decision
+            # citing it is handed to a person by the frame (quarantine.json), everything else is automated.
+            result.update({"passed": True, "quarantined_rules": q_rules, "money_failures": money_fail,
+                           "policy": f"released with rules {', '.join(q_rules)} quarantined (their cases go to a "
+                                     f"person); pass rate {worst:.2f} >= {min_pass_rate}",
                            "known_failures": failing, "citation_only": sorted(cite_only & set(failing))})
         else:
             result.update({"policy": "refused", "money_failures": money_fail, "pass_rate": round(worst, 3)})
