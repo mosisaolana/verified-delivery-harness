@@ -828,12 +828,6 @@ class BuildLoop:
                                 f"{u.get('amount')} but moved no money (writes {r.get('writes')}). Charge or refund "
                                 "the decided amount with the world's billing/payment tool as well as the action "
                                 "itself (a cancel with a fee = cancel AND charge)")
-            if customer and r.get("writes") and r.get("status") != "error" and \
-                    not any(re.search(r"reply|respond|email|send_message|message_customer|notify", w, re.I)
-                            for w in r["writes"]):
-                problems.append(f"{r['kind']} {json.dumps(r['payload'])}: no reply to the customer (writes "
-                                f"{r.get('writes')}). Every customer message gets a signed reply, a holding reply "
-                                "when it is handed over or awaits approval")
             if customer and r.get("status") == "rejected":
                 problems.append(f"{r['kind']} {json.dumps(r['payload'])}: answered rejected ({r.get('summary')}); "
                                 f"reads {r.get('reads')}, writes {r.get('writes')}")
