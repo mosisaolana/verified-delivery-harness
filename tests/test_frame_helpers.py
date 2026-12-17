@@ -240,3 +240,16 @@ def test_gate_releases_with_a_quarantined_money_rule(tmp_path):
     assert g["passed"] and g["quarantined_rules"] == ["R6"], g
     g = run_gate(Rec(), "p", "v1", tmp_path, suite, 1, None, ["R6"], 0.9)  # the only money rule: refused
     assert not g["passed"], g
+
+
+def test_read_falls_back_to_the_value_the_words_name(tmp_path):
+    import asyncio
+    from ctx import Ctx, _value_by_words
+    from state import State
+    vals = ["cancellation", "freeze", "closure_refund", "other"]
+    g4 = "The gym was closed for 25 days in November for renovation. I want a refund for those days."
+    assert _value_by_words(g4, vals) == "closure_refund"
+    assert _value_by_words("I slipped and hurt my back", vals) is None
+    ctx = Ctx(None, State(str(tmp_path / "s.db"), "t"), {}, "2026-12-18", "r")  # no model configured
+    out = asyncio.run(ctx.read(g4, {"request_type": vals, "closed_days": "string"}))
+    assert out["request_type"] == "closure_refund" and out["closed_days"] is None
