@@ -29,7 +29,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from . import discovery, modelcfg
+from . import build_loop, discovery, modelcfg
 from .build_loop import BuildLoop, lint_checks, mutation_run
 from .llm import LLM
 from .deploy import Deployer
@@ -332,7 +332,7 @@ class OrderPipeline:
                 for f in ("rules.py", "handler.py", "config.json"):
                     git(repo, "checkout", "refused-v1", "--", f)
                 (repo / "FALLBACK.md").unlink()
-            mold = json.loads((repo / "mold.json").read_text())
+            mold = build_loop.normalize_mold(json.loads((repo / "mold.json").read_text()))
             mold = await loop.change_mold(ctx, mold, o["request_text"] or "", o["virtual_now"])
             (repo / "mold.json").write_text(json.dumps(mold, indent=2) + "\n", encoding="utf-8")
             git(repo, "add", "-A")

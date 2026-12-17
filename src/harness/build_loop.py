@@ -313,6 +313,32 @@ def apply_defs(src: str, text: str) -> tuple[str, int, list[str]]:
     return src, applied, problems
 
 
+def as_param_dict(p: Any) -> dict:
+    """Mold parameters as {name: {value, ...}}. The model sometimes writes a list of {"name": ..., "value": ...}
+    (gym rehearsal 2026-12-17); both shapes mean the same."""
+    if isinstance(p, dict):
+        return p
+    out: dict = {}
+    for i, e in enumerate(p if isinstance(p, list) else []):
+        if isinstance(e, dict):
+            name = e.get("name") or e.get("id") or e.get("key") or f"param_{i + 1}"
+            out[str(name)] = {k: v for k, v in e.items() if k not in ("name", "id", "key")}
+    return out
+
+
+def as_rule_list(r: Any) -> list:
+    """Mold rules as a list of dicts; a dict keyed by rule id becomes a list with that id."""
+    if isinstance(r, dict):
+        return [{"id": k, **(v if isinstance(v, dict) else {"text": str(v)})} for k, v in r.items()]
+    return [x for x in r if isinstance(x, dict)] if isinstance(r, list) else []
+
+
+def normalize_mold(mold: dict) -> dict:
+    mold["parameters"] = as_param_dict(mold.get("parameters"))
+    mold["rules"] = as_rule_list(mold.get("rules"))
+    return mold
+
+
 def sync_config(repo: Path, mold: dict) -> None:
     """config.json holds every mold parameter by name with the mold's value (the mold is the source; a change
     order's new parameters must reach the code even when a repair only edits rules.py). Other keys are kept."""
@@ -321,7 +347,7 @@ def sync_config(repo: Path, mold: dict) -> None:
         cfg = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
     except ValueError:
         cfg = {}
-    for k, v in (mold.get("parameters") or {}).items():
+    for k, v in as_param_dict(mold.get("parameters")).items():
         cfg[k] = v.get("value") if isinstance(v, dict) and "value" in v else v
     path.write_text(json.dumps(cfg, indent=2) + "\n", encoding="utf-8")
 
@@ -416,7 +442,7 @@ class BuildLoop:
         usage.add(u2)
         mold = {**part1, **{k: v for k, v in part2.items() if k in ("facts_schema", "facts_by_kind", "decision_schema",
                                                                       "examples", "flow")}}
-        mold.setdefault("rules", [])
+        normalize_mold(mold)
         self._ledger(ctx, "analyse", "analyst", usage, t0, "ok",
                      notes=f"mold: {len(mold['rules'])} rules, {sum(1 for r in mold['rules'] if r.get('default'))} defaults")
         return mold
@@ -428,10 +454,11 @@ class BuildLoop:
                 + json.dumps(mold, indent=1))
         got, usage = await self.llm.chat_json("analyst", ANALYST_CHANGE, user)
         new = dict(mold)
-        if isinstance(got.get("rules"), list) and got["rules"]:
-            new["rules"] = got["rules"]
-        if isinstance(got.get("parameters"), dict) and got["parameters"]:
-            new["parameters"] = got["parameters"]
+        new = normalize_mold(new)
+        if as_rule_list(got.get("rules")):
+            new["rules"] = as_rule_list(got["rules"])
+        if as_param_dict(got.get("parameters")):
+            new["parameters"] = as_param_dict(got["parameters"])
         new["examples"] = list(mold.get("examples") or []) + list(got.get("new_examples") or [])
         new["decisions"] = list(mold.get("decisions") or []) + list(got.get("decisions_added") or [])
         new["change_orders"] = list(mold.get("change_orders") or []) + [
@@ -563,7 +590,7 @@ class BuildLoop:
             stub = Path(tmp) / "product"
             stub.mkdir()
             (stub / "rules.py").write_text("def decide(facts, config):\n    return {}\n", encoding="utf-8")
-            params = mold.get("parameters") if isinstance(mold.get("parameters"), dict) else {}
+            params = as_param_dict(mold.get("parameters"))
             cfg = {k: (v.get("value") if isinstance(v, dict) else v) for k, v in params.items()}
             (stub / "config.json").write_text(json.dumps(cfg), encoding="utf-8")
             log = Path(tmp) / "calls.jsonl"
@@ -640,7 +667,7 @@ class BuildLoop:
         cur = (repo / "rules.py").read_text(encoding="utf-8")
         sync_config(repo, mold)
         changed = [r for r in mold.get("rules", []) if isinstance(r, dict) and r.get("changed_by")]
-        changed_p = {k: v for k, v in (mold.get("parameters") or {}).items() if isinstance(v, dict) and
+        changed_p = {k: v for k, v in as_param_dict(mold.get("parameters")).items() if isinstance(v, dict) and
                      (v.get("changed_by") or k == "change_effective_from")}
         change_note = ("" if not (changed or changed_p) else
                        "\n\nCHANGE ORDER IN EFFECT (implement it; the code may still have only the old behaviour): "

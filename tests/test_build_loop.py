@@ -217,3 +217,14 @@ async def test_live_path_smoke_rebuilds_a_handler_that_rejects_minimal_deliverie
         assert r["status"] == "handled", r
     finally:
         h.terminate(); world.terminate()
+
+
+def test_mold_parameters_as_list_are_accepted(tmp_path):
+    """Gym rehearsal 2026-12-17: the analyst wrote parameters as a list of {name, value}; the builder crashed."""
+    from harness.build_loop import normalize_mold, sync_config
+    mold = normalize_mold({"parameters": [{"name": "limit", "value": 100, "rule": "R2"}, {"name": "days", "value": 30}],
+                           "rules": {"R2": {"text": "approval above limit", "money": True}}})
+    assert mold["parameters"]["limit"]["value"] == 100 and mold["rules"][0]["id"] == "R2"
+    sync_config(tmp_path, {"parameters": [{"name": "days", "value": 30}]})
+    import json
+    assert json.loads((tmp_path / "config.json").read_text()) == {"days": 30}

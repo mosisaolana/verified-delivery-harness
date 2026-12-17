@@ -53,7 +53,8 @@ async def main() -> None:
     if not suite.exists() and (repo / "policy.py").exists():
         suite = "halden"  # refund desk products use the built-in checks/halden suite
     records = Records(work.parent / "records")
-    mold = json.loads((repo / "mold.json").read_text())
+    from harness.build_loop import normalize_mold
+    mold = normalize_mold(json.loads((repo / "mold.json").read_text()))
     money = [r.get("id") for r in mold.get("rules", []) if isinstance(r, dict) and r.get("money")]
 
     on_fallback = (repo / "rules.py").read_text() == (ROOT / "templates" / "rule_app_fallback" / "rules.py").read_text()
