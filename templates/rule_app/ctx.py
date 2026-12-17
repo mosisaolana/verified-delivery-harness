@@ -91,6 +91,14 @@ def pick(record: Any, *names: str, default: Any = None) -> Any:
         got = _pick(record, names, exact, 0)
         if got is not None:
             return got
+    try:  # last: the same last word with one value (requester_email -> customer_email), never ids/status/dates
+        import frame_facts
+        for n in names:
+            got = frame_facts.match_in(record, str(n))
+            if got is not None:
+                return got
+    except ImportError:
+        pass
     return default
 
 
@@ -150,6 +158,42 @@ def merge_pending_into_decide(rules_mod: Any, state: State) -> None:
 
     decide._merges_pending = True  # type: ignore[attr-defined]
     rules_mod.decide = decide
+
+
+class Record(dict):
+    """A record read from the world. A field the handler asks for under a guessed name is found under the world's
+    own name when it is clearly the same field: same name in other case, same words apart from is/has/flag
+    (student_flag -> student), or the same last word with one value (requester_email -> customer_email). Gym
+    rehearsal 9: ticket.get("requester_email") missed "customer_email" and every ticket went to staff.
+    Ids, statuses, types and dates are never matched by last word alone."""
+
+    _MISS = object()
+
+    def _fuzzy(self, key):
+        import frame_facts
+        return frame_facts.match_in(dict(self), str(key))
+
+    def get(self, key, default=None):
+        if dict.__contains__(self, key):
+            return dict.__getitem__(self, key)
+        v = self._fuzzy(key)
+        return default if v is None else v
+
+    def __getitem__(self, key):
+        if dict.__contains__(self, key):
+            return dict.__getitem__(self, key)
+        v = self._fuzzy(key)
+        if v is None:
+            raise KeyError(key)
+        return v
+
+
+def as_record(x: Any) -> Any:
+    if isinstance(x, dict) and not isinstance(x, Record):
+        return Record({k: as_record(v) for k, v in x.items()})
+    if isinstance(x, list):
+        return [as_record(v) for v in x]
+    return x
 
 
 _OTHER = re.compile(r"^(other|unknown|none|unclear|misc|general|n/?a)$", re.I)
@@ -217,11 +261,20 @@ class Ctx:
         self._last_pending: tuple[str, dict] | None = None
         self._approval_ids: list[str] = []
         self.writes = 0  # world calls that change something (the frame checks a customer message ended in one)
+        self.seen: list = []  # records read in this delivery (frame_facts fills empty required facts from them)
+        try:
+            import frame_facts
+            frame_facts.SEEN.set(self.seen)
+        except ImportError:
+            pass
 
     async def call(self, tool: str, **args: Any) -> Any:
         if not READ_TOOL.search(tool):
             self.writes += 1
         out = await self.world.call(tool, **args)
+        if READ_TOOL.search(tool) and isinstance(out, (dict, list)):
+            out = as_record(out)
+            self.seen.append(out)
         if "approval" in tool.lower() and re.search(r"request|ask|create|open|post|send", tool, re.I):
             # The approval event names the id the WORLD gave; a handler that saved its pending facts under its own
             # key would not find them again (gym rehearsal 4). Keep the facts under both ids.
@@ -246,7 +299,18 @@ class Ctx:
                 self.state.put(f"pending:{rid}", data)
 
     def pending(self, approval_id: str) -> dict | None:
-        return self.state.get(f"pending:{approval_id}")
+        """{"facts": ..., "decision": ...}. The facts also carry what the request's decision settled (amount,
+        target...) when the facts lack it: gym rehearsal 9 rebuilt the approval facts from p["facts"] alone and
+        stopped on a missing amount that only the saved decision held."""
+        p = self.state.get(f"pending:{approval_id}")
+        if isinstance(p, dict) and isinstance(p.get("facts"), dict) and isinstance(p.get("decision"), dict):
+            facts = dict(p["facts"])
+            for k, v in p["decision"].items():
+                if k not in _DECISION_ONLY and facts.get(k) is None and v is not None:
+                    facts[k] = v
+            p = {**p, "facts": facts}
+            self.seen.append(facts)
+        return p
 
     def already_processed(self, key: str) -> bool:
         return self.state.get(f"done:{key}") is not None

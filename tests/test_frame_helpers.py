@@ -253,3 +253,43 @@ def test_read_falls_back_to_the_value_the_words_name(tmp_path):
     ctx = Ctx(None, State(str(tmp_path / "s.db"), "t"), {}, "2026-12-18", "r")  # no model configured
     out = asyncio.run(ctx.read(g4, {"request_type": vals, "closed_days": "string"}))
     assert out["request_type"] == "closure_refund" and out["closed_days"] is None
+
+
+def test_missing_required_fills_from_records_read_live(tmp_path):
+    import asyncio
+    import frame_facts
+    from ctx import Ctx
+    from state import State
+
+    class W:
+        async def call(self, tool, **a):
+            if tool == "helpdesk_get_ticket":
+                return {"ticket_id": "G1", "member_id": "M1", "customer_email": "ana@x.com", "body": "cancel"}
+            return {"member_id": "M1", "email": "ana@x.com", "student": True, "status": "active"}
+
+    frame_facts.SPEC["ticket.created"] = {"required": ["requester_email", "student_flag", "member_status", "fee"]}
+    try:
+        async def go():
+            ctx = Ctx(W(), State(str(tmp_path / "s.db"), "t"), {}, "2026-12-18", "r")
+            await ctx.call("helpdesk_get_ticket", ticket_id="G1")
+            await ctx.call("crm_get_member", member_id="M1")
+            facts = {"kind": "ticket.created", "requester_email": ""}
+            miss = frame_facts.missing_required(facts)
+            return facts, miss
+        facts, miss = asyncio.run(go())
+        assert facts["requester_email"] == "ana@x.com" and facts["student_flag"] is True, facts
+        assert miss == ["member_status", "fee"] or miss == ["fee"], miss
+        frame_facts.SEEN.set(None)  # the gate: nothing read, nothing filled
+        assert frame_facts.missing_required({"kind": "ticket.created"}) == ["requester_email", "student_flag",
+                                                                            "member_status", "fee"]
+    finally:
+        frame_facts.SPEC.pop("ticket.created", None)
+
+
+def test_records_read_live_answer_a_guessed_field_name():
+    from ctx import as_record, pick
+    t = as_record({"ticket_id": "G1", "customer_email": "ana@x.com", "status": "open", "member": {"id": "M1"}})
+    assert t.get("requester_email") == "ana@x.com" and pick(t, "requester_email", "from_email") == "ana@x.com"
+    assert t["requester_email"] == "ana@x.com"
+    assert t.get("member_status") is None and t.get("member_id") is None   # status / id never by last word
+    assert t.get("created_at", "x") == "x"
