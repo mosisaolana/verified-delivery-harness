@@ -243,6 +243,9 @@ interface, and the world's tool list with input schemas. Write three files:
    it names, with the world's read tools; never require a field in the payload that a read tool can supply. A
    customer message is never answered "rejected": if the ticket or member cannot be found or a read fails for
    good, hand it to a person (note + status, or an escalation tool) and return "handled".
+   The approval tool is ONLY for money above an approval limit: never use it to escalate, hand over or flag a
+   contradiction (an "approval" with amount 0 pings the approvers and comes back as an approval event with nothing
+   to approve); hand over with the escalation tool, or a note + status.
    Above an approval limit: request approval, ctx.save_pending(approval_id, facts, decision) with the approval id
    THE WORLD'S TOOL RETURNED (the approval event carries that id, not one you make up), return "deferred";
    when the approval event arrives, p = ctx.pending(approval_id) and call
