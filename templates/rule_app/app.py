@@ -19,7 +19,7 @@ from fastapi import FastAPI
 from pydantic import BaseModel
 
 from ctx import Ctx, RuleQuarantined
-from frame_handover import hand_to_person
+from frame_handover import hand_to_person, send_reply
 from state import State
 from worldapi import WorldAPI, WorldCallError
 
@@ -56,6 +56,17 @@ def _delivery_key(kind: str, payload: dict, request_id: str) -> str:
         if str(k).endswith("_id") and v not in (None, "") and not isinstance(v, (dict, list)):
             return f"{kind}:{k}:{v}"
     return f"{kind}:request:{request_id}"
+
+
+async def _holding_reply(ctx, payload: dict, dkey: str, res: dict) -> None:
+    """After the frame handed a customer message over: a short signed holding reply, unless one was sent."""
+    from frame_handover import HOLDING
+    try:
+        tool = await send_reply(ctx, payload, HOLDING, "holding:" + dkey)
+        if tool:
+            res["summary"] = f"{res.get('summary', '')}; holding reply via {tool}"
+    except Exception:  # noqa: BLE001  the hand-over is what matters; the reply is a courtesy
+        log.exception("holding reply failed")
 
 
 def _gives_up(decision: dict) -> bool:
@@ -181,6 +192,7 @@ async def deliver(d: Delivery):
             if done:
                 res = {"status": "handled", "summary": f"{res.get('summary', '')} -> handed to a person "
                                                        f"({'; '.join(done)})"}
+                await _holding_reply(ctx, payload, dkey, res)
             else:  # the world offers no way to hand over: say so loudly, keep the handler's own status
                 res = {**res, "summary": f"{res.get('summary', '')} (NOT handed to a person: no hand-over tool)"}
         if "approval" in kind and not crashed and not ctx.writes and res.get("status") != "deferred" \
@@ -233,6 +245,25 @@ async def deliver(d: Delivery):
                                          f"a person: no hand-over tool)"}
         if due is not None and res.get("status") != "deferred":
             state.put(f"unpaid_due:{dkey}", None)  # this delivery finished: the marker never outlives it
+        if "approval" in kind and not handed and res.get("status") != "deferred" and ctx.decisions:
+            # an approved refund the handler paid without telling the customer (gym rehearsal 19)
+            last = ctx.decisions[-1]
+            amt = last.get("amount") if isinstance(last, dict) else None
+            from ctx import _MONEY_TOOL, _snake
+            if isinstance(amt, (int, float)) and amt > 0 and re.search(r"refund", str(last.get("action", "")), re.I) \
+                    and any(_MONEY_TOOL.search(_snake(t)) for t, _ in ctx.write_calls):
+                p = ctx.pending(str(payload.get("approval_id", ""))) or {}
+                target = {**(p.get("facts") or {}), **{k: v for k, v in payload.items() if v not in (None, "")}}
+                if ctx.id_fix:
+                    target = {k: ctx.id_fix.get(str(v), v) if isinstance(v, (str, int)) else v
+                              for k, v in target.items()}
+                try:
+                    tool = await send_reply(ctx, target, f"Your refund of ${amt:.2f} has been approved and "
+                                                         f"processed.", "approval-reply:" + dkey)
+                    if tool:
+                        res = {**res, "summary": f"{res.get('summary', '')} (customer told via {tool})"}
+                except Exception:  # noqa: BLE001  the money moved; a missing courtesy reply is not a failure
+                    log.exception("outcome reply failed")
     status = res.get("status") if res.get("status") in ("handled", "deferred", "rejected") else "handled"
     out = {"status": status, "summary": str(res.get("summary", ""))[:2000]}
     if event_id:

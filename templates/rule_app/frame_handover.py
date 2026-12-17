@@ -90,3 +90,39 @@ async def hand_to_person(ctx, kind: str, payload: dict, reason: str, entity: str
     if done:
         ctx.state.put(f"done:{key}", True)
     return done
+
+
+REPLY = re.compile(r"(^|_)(reply|respond|respond_to|answer|send_message|message_customer|email_customer)($|_)", re.I)
+_NOT_CUSTOMER = re.compile(r"note|internal|staff|team|slack|channel|approv", re.I)
+HOLDING = "Thanks for your message. A member of our team will look at it and follow up with you shortly."
+
+
+def replied(ctx) -> bool:
+    """Did this delivery already send the customer a reply?"""
+    return any(REPLY.search(t) and not _NOT_CUSTOMER.search(t) for t, _ in getattr(ctx, "write_calls", []))
+
+
+def signed(ctx, text: str) -> str:
+    """The client's sign-off from config (a parameter named like signature / sign_off), when the text lacks it."""
+    for k, v in (ctx.config or {}).items():
+        if re.search(r"sign", str(k), re.I) and isinstance(v, str) and 2 < len(v) < 80:
+            sig = v.strip()
+            return text if sig.lstrip("-— ").lower() in text.lower() else f"{text} {sig if sig[0] in '-—' else '— ' + sig}"
+    return text
+
+
+async def send_reply(ctx, payload: dict, text: str, entity: str) -> str | None:
+    """Gym rehearsals 17-19: a hand-over or an approved refund left the customer without a word. The frame sends
+    a short signed reply once per entity with the world's reply tool. Returns the tool used, or None."""
+    key = ctx.key("frame-reply", entity)
+    if ctx.state.get(f"done:{key}") is not None or replied(ctx):
+        return None
+    await ctx.world.load_schemas()
+    for tool in sorted(ctx.world.schemas, key=len):
+        if REPLY.search(tool) and not _NOT_CUSTOMER.search(tool):
+            args = _args(ctx.world.schemas.get(tool), payload, signed(ctx, text), key, "reply")
+            if args is not None:
+                await ctx.world.call(tool, **args)
+                ctx.state.put(f"done:{key}", True)
+                return tool
+    return None

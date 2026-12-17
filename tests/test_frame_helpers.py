@@ -308,7 +308,7 @@ def test_numeric_text_facts_become_numbers_for_decide(tmp_path):
     assert seen["requested_months"] == 2 and seen["ticket_id"] == "123" and seen["now"] == "2026-12-18"
 
 
-def _app_run(tmp_path, rules_src, handler_src, deliveries, quarantine=None, world_fail=(), files=None):
+def _app_run(tmp_path, rules_src, handler_src, deliveries, quarantine=None, world_fail=(), files=None, reply=False):
     import json as _j
     import shutil
     import subprocess
@@ -330,11 +330,13 @@ FAIL = {list(world_fail)!r}
 class W:
     schemas = {{"helpdesk_note": {{"properties": {{"ticket_id": {{}}, "body": {{}}}}, "required": ["ticket_id", "body"]}},
                "helpdesk_set_status": {{"properties": {{"ticket_id": {{}}, "status": {{}}}}, "required": ["ticket_id", "status"]}}}}
+    if {reply!r}:
+        schemas["helpdesk_reply"] = {{"properties": {{"ticket_id": {{}}, "body": {{}}}}, "required": ["ticket_id", "body"]}}
     async def load_schemas(self): pass
     async def call(self, tool, **a):
         if tool in FAIL:
             raise httpx.ConnectError("world down")
-        calls.append([tool, a.get("ticket_id")]); return {{"ok": True}}
+        calls.append([tool, a.get("ticket_id")] + ([a.get("body") or a.get("text")] if tool == "helpdesk_reply" else [])); return {{"ok": True}}
 app.world = W()
 async def go():
     out = []
@@ -462,7 +464,8 @@ async def handle(kind, payload, ctx):
     assert "not moved" not in out[1]["summary"] and "not moved" not in out[2]["summary"]  # charged / fee in cents
     assert ["helpdesk_note", "G2"] not in r["calls"] and ["helpdesk_note", "G3"] not in r["calls"]
     assert out[3]["status"] == "deferred" and ["helpdesk_note", "G9"] not in r["calls"]  # approval asked: not unpaid
-    assert ["helpdesk_reply", "G9"] in r["calls"] and ["helpdesk_reply", "ap-1"] not in r["calls"]
+    assert any(c[:2] == ["helpdesk_reply", "G9"] for c in r["calls"])
+    assert not any(c[:2] == ["helpdesk_reply", "ap-1"] for c in r["calls"])
     assert "not moved" not in out[4]["summary"]
 
 
@@ -782,10 +785,48 @@ async def handle(kind, payload, ctx):
                                                      ("approval.decided", {"approval_id": "ap-1", "decision": "approved"})],
                  files={"facts_spec.json": _j.dumps(spec)})
     assert r["out"][1]["summary"] == "refunded", r
-    assert ["billing_refund", None] in r["calls"] and ["helpdesk_reply", "G4"] in r["calls"]
+    assert ["billing_refund", None] in r["calls"] and any(c[:2] == ["helpdesk_reply", "G4"] for c in r["calls"])
     # an approval the rules give up on is handed over, not dropped
     r = _app_run(tmp_path, rules_src.replace('"target"]', '"target"]').replace(
         'if missing_required(facts):', 'if True:'), handler_src,
         [("approval.decided", {"approval_id": "ap-1", "decision": "approved", "event_id": "e2"})],
         files={"facts_spec.json": _j.dumps(spec)})
     assert "handed to a person" in r["out"][0]["summary"] and ["helpdesk_note", "G4"] in r["calls"], r
+
+
+def test_run19_frame_replies_after_handover_and_approved_refund(tmp_path):
+    """Gym rehearsal 19: G2 handed over by the safety net got no holding reply; G4 was refunded after approval
+    with no reply. The frame sends one short signed reply in both cases (never when the handler replied)."""
+    import json as _j
+    rules_src = """
+def decide(facts, config):
+    if facts.get("kind") == "approval.decided":
+        return {"action": "apply_refund", "amount": 125.0}
+    if facts.get("ticket_id") == "G4":
+        return {"action": "request_approval", "amount": 125.0, "needs_approval": True}
+    return {"action": "no_action", "amount": None}
+"""
+    handler_src = """
+import rules
+def entity_of(kind, payload):
+    return "e"
+async def handle(kind, payload, ctx):
+    if kind == "approval.decided":
+        rules.decide({"kind": kind, "approval_id": payload["approval_id"]}, {})
+        await ctx.call("billing_refund", member_id="M4", amount=125.0)
+        return {"status": "handled", "summary": "refunded"}
+    d = rules.decide({"kind": kind, "ticket_id": payload["ticket_id"]}, {})
+    if payload["ticket_id"] == "G4":
+        ctx.save_pending("ap-1", {"ticket_id": "G4", "member_id": "M4"}, d)
+        await ctx.call("helpdesk_reply", ticket_id="G4", body="awaiting approval")
+        return {"status": "deferred", "summary": "asked"}
+    return {"status": "handled", "summary": "no_action"}
+"""
+    r = _app_run(tmp_path, rules_src, handler_src, [
+        ("ticket.created", {"ticket_id": "G2"}), ("ticket.created", {"ticket_id": "G4"}),
+        ("approval.decided", {"approval_id": "ap-1", "decision": "approved"})], reply=True,
+        files={"config.json": _j.dumps({"reply_signature": "Brightwater Front Desk"})})
+    replies = [c for c in r["calls"] if c[0] == "helpdesk_reply"]
+    assert any(c[1] == "G2" and "follow up" in c[2] and c[2].endswith("Brightwater Front Desk") for c in replies), r
+    assert any(c[1] == "G4" and "$125.00" in c[2] for c in replies), r
+    assert sum(1 for c in replies if c[1] == "G4") == 2  # the handler's own holding reply + the outcome
