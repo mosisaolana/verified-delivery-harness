@@ -272,6 +272,7 @@ _MOVES_MONEY = re.compile(r"refund|charge|credit|pay|fee|bill|invoice|cancel|fre
 
 from frame_facts import quarantine_cases  # noqa: E402,F401  (re-exported for the harness and tests)
 
+_TARGET_ARG = re.compile(r"^(refund_)?(target|destination)$", re.I)
 _IDEM_KEY = re.compile(r"idempoten|^dedupe?_?key$|^request_key$", re.I)
 _TICKET_KEY = re.compile(r"^(ticket|case|conversation|message|email|chat|thread)_?id$", re.I)
 _CHAT_TOOL = re.compile(r"team|slack|channel|approv|staff|internal", re.I)  # staff channels, not customer chat
@@ -523,8 +524,9 @@ class Ctx:
                     args[k] = self.id_fix[str(v)]
         if self.pending_facts and not READ_TOOL.search(tool):
             # Gym rehearsal 18: the approval handler took member_id/ticket_id from the event (None) for its calls.
-            for k, v in list(args.items()):
-                if v is None and self.pending_facts.get(k) not in (None, ""):
+            for k, v in list(args.items()):  # ids only: never an amount the approval may have changed
+                if v is None and self.pending_facts.get(k) not in (None, "") and \
+                        (str(k).lower().endswith("_id") or _TARGET_ARG.search(str(k))):
                     args[k] = self.pending_facts[k]
         if not READ_TOOL.search(tool):
             # Gym rehearsal 14: the handler cancelled and charged the fee under the SAME idempotency key; the world

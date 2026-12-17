@@ -120,7 +120,9 @@ async def send_reply(ctx, payload: dict, text: str, entity: str) -> str | None:
     await ctx.world.load_schemas()
     for tool in sorted(ctx.world.schemas, key=len):
         if REPLY.search(tool) and not _NOT_CUSTOMER.search(tool):
-            args = _args(ctx.world.schemas.get(tool), payload, signed(ctx, text), key, "reply")
+            ids = {k: v for k, v in payload.items() if not TEXT_FIELDS.search(str(k)) and
+                   not re.fullmatch(r"(status|state|decision)", str(k), re.I)}  # never echo the customer's text
+            args = _args(ctx.world.schemas.get(tool), ids, signed(ctx, text), key, "reply")
             if args is not None:
                 await ctx.world.call(tool, **args)
                 ctx.state.put(f"done:{key}", True)

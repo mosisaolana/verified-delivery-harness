@@ -69,6 +69,13 @@ async def _holding_reply(ctx, payload: dict, dkey: str, res: dict) -> None:
         log.exception("holding reply failed")
 
 
+def _not_event_own(payload: dict) -> dict:
+    """An approval event's fields minus its own status/decision/ids and empty values: what may stand beside the
+    request's saved facts when the frame writes to the customer's ticket."""
+    return {k: v for k, v in payload.items() if v not in (None, "") and not re.fullmatch(
+        r"(status|state|decision|approval_id|event_id|note|comment|reason|approver)", str(k), re.I)}
+
+
 def _gives_up(decision: dict) -> bool:
     from ctx import _TO_PERSON
     act = str(decision.get("action", "")) if isinstance(decision, dict) else ""
@@ -149,11 +156,10 @@ async def deliver(d: Delivery):
             if isinstance(e, RuleQuarantined) and "approval" in kind:
                 # an approval for a quarantined rule: a person decides; hand over the request it belongs to
                 p = ctx.pending(str(payload.get("approval_id", ""))) or {}
-                target = {**(p.get("facts") or {}), **payload}
+                target = {**(p.get("facts") or {}), **_not_event_own(payload)}
                 try:
                     done = await hand_to_person(ctx, kind, target, f"Approval {payload.get('approval_id')} was "
-                                                f"decided, but {e}. A team member needs to finish it.",
-                                                _delivery_key("approval", target, d.request_id))
+                                                f"decided, but {e}. A team member needs to finish it.", dkey)
                 except Exception as e2:  # noqa: BLE001
                     log.exception("hand-over failed")
                     return {"status": "deferred", "summary": f"hand-over failed, will retry: {str(e2)[:200]}"}
@@ -200,12 +206,12 @@ async def deliver(d: Delivery):
             # Gym rehearsal 18: an approval the rules sent to a person, with nothing written anywhere: nobody
             # would ever see it. Hand the request it belongs to over.
             p = ctx.pending(str(payload.get("approval_id", ""))) or {}
-            target = {**(p.get("facts") or {}), **{k: v for k, v in payload.items() if v not in (None, "")}}
+            target = {**(p.get("facts") or {}), **_not_event_own(payload)}
             why = str(ctx.decisions[-1].get("reason") or ctx.decisions[-1].get("action"))[:200]
             try:
                 done = await hand_to_person(ctx, kind, target, f"Approval {payload.get('approval_id')} "
                                             f"({payload.get('decision') or payload.get('status')}) needs a person: "
-                                            f"{why}", _delivery_key("approval", target, d.request_id))
+                                            f"{why}", dkey)
             except Exception as e:  # noqa: BLE001
                 log.exception("hand-over failed")
                 return {"status": "deferred", "summary": f"approval hand-over failed, will retry: {str(e)[:200]}"}
@@ -249,11 +255,16 @@ async def deliver(d: Delivery):
             # an approved refund the handler paid without telling the customer (gym rehearsal 19)
             last = ctx.decisions[-1]
             amt = last.get("amount") if isinstance(last, dict) else None
-            from ctx import _MONEY_TOOL, _snake
-            if isinstance(amt, (int, float)) and amt > 0 and re.search(r"refund", str(last.get("action", "")), re.I) \
-                    and any(_MONEY_TOOL.search(_snake(t)) for t, _ in ctx.write_calls):
+            from ctx import _NOT_DONE, unpaid_decision
+            approved = re.search(r"approv|accept|grant", str(payload.get("decision") or payload.get("status") or ""),
+                                 re.I) and not re.search(r"not|un|dis|reject|deny|declin",
+                                                         str(payload.get("decision") or payload.get("status")), re.I)
+            act = str(last.get("action", "")) if isinstance(last, dict) else ""
+            if unpaid is None and approved and isinstance(amt, (int, float)) and amt > 0 \
+                    and re.search(r"refund", act, re.I) and not _NOT_DONE.search(act) \
+                    and unpaid_decision([last], ctx.write_calls) is None:
                 p = ctx.pending(str(payload.get("approval_id", ""))) or {}
-                target = {**(p.get("facts") or {}), **{k: v for k, v in payload.items() if v not in (None, "")}}
+                target = {**(p.get("facts") or {}), **_not_event_own(payload)}
                 if ctx.id_fix:
                     target = {k: ctx.id_fix.get(str(v), v) if isinstance(v, (str, int)) else v
                               for k, v in target.items()}

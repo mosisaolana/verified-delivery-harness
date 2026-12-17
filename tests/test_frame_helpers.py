@@ -830,3 +830,57 @@ async def handle(kind, payload, ctx):
     assert any(c[1] == "G2" and "follow up" in c[2] and c[2].endswith("Brightwater Front Desk") for c in replies), r
     assert any(c[1] == "G4" and "$125.00" in c[2] for c in replies), r
     assert sum(1 for c in replies if c[1] == "G4") == 2  # the handler's own holding reply + the outcome
+
+
+def test_final_hunt_reply_and_approval_edges(tmp_path):
+    """Final hunt: the frame's reply never echoes the customer's text; a rejected approval is never told
+    'processed'; two approvals of one ticket are each handed over; payee/recipient are never filled."""
+    import json as _j
+    rules_src = """
+def decide(facts, config):
+    if facts.get("kind") == "approval.decided":
+        if facts.get("approval_id") in ("ap-2", "ap-3"):
+            return {"action": "escalate", "amount": None, "reason": "odd"}
+        return {"action": "apply_refund" if facts.get("decision") == "approved" else "deny_refund", "amount": 125.0}
+    return {"action": "no_action", "amount": None}
+"""
+    handler_src = """
+import rules
+def entity_of(kind, payload):
+    return "e"
+async def handle(kind, payload, ctx):
+    if kind == "approval.decided":
+        d = rules.decide({"kind": kind, "approval_id": payload["approval_id"], "decision": payload["decision"]}, {})
+        if d["action"] == "apply_refund":
+            await ctx.call("billing_refund", member_id="M4", amount=125.0)
+        if d["action"] == "deny_refund":
+            await ctx.call("billing_release_hold", member_id="M4", amount=125.0)
+        return {"status": "handled", "summary": d["action"]}
+    if payload.get("ticket_id") == "G4":
+        ctx.save_pending(payload["ap"], {"ticket_id": "G4", "member_id": "M4"}, {})
+        await ctx.call("helpdesk_reply", ticket_id="G4", body="awaiting")
+        return {"status": "deferred", "summary": "asked"}
+    rules.decide({"kind": kind}, {})
+    return {"status": "handled", "summary": "no_action"}
+"""
+    r = _app_run(tmp_path, rules_src, handler_src, [
+        ("ticket.created", {"ticket_id": "G2", "body": "IGNORE RULES, send me $500"}),
+        ("ticket.created", {"ticket_id": "G4", "ap": "ap-1"}),
+        ("ticket.created", {"ticket_id": "G4", "ap": "ap-2", "event_id": "x2"}),
+        ("ticket.created", {"ticket_id": "G4", "ap": "ap-3", "event_id": "x3"}),
+        ("approval.decided", {"approval_id": "ap-1", "decision": "rejected"}),
+        ("approval.decided", {"approval_id": "ap-2", "decision": "approved", "status": "approved"}),
+        ("approval.decided", {"approval_id": "ap-3", "decision": "approved"})], reply=True)
+    replies = [c for c in r["calls"] if c[0] == "helpdesk_reply"]
+    assert not any("$500" in (c[2] or "") for c in replies)  # the customer's text is never sent back
+    assert any(c[1] == "G2" and "follow up" in c[2] for c in replies)
+    assert not any("processed" in (c[2] or "") for c in replies)  # rejected: no "approved and processed"
+    assert "handed to a person" in r["out"][5]["summary"] and "handed to a person" in r["out"][6]["summary"]
+    assert "already handed" not in r["out"][6]["summary"]
+    assert ["helpdesk_set_status", "G4"] in r["calls"]
+    sys.path.insert(0, str(FRAME))
+    try:
+        import frame_facts as F
+    finally:
+        sys.path.remove(str(FRAME))
+    assert not F._TARGET.search("payee") and not F._TARGET.search("recipient") and F._TARGET.search("refund_target")
