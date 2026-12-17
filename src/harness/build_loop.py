@@ -171,6 +171,9 @@ You get the mold and your CURRENT check file. Return the whole updated check fil
 - copy every test of a rule the change does not touch EXACTLY as it is (same name, same body);
 - update the tests of changed rules, and add tests for new or changed behaviour, including both sides of
   "change_effective_from" (a request opened before it follows the old rule, one opened after follows the new);
+  the app decides the side with dates.on_or_after(request time, change_effective_from), which compares DAYS when
+  either side is a bare date: so put "before" requests on an earlier DAY than the change and "after" requests on
+  the change day or later (a full timestamp "now" compares exactly);
 - remove only tests the change makes wrong.
 Same conventions as before (names start with the rule id, `from conftest import decide, CONFIG, dates`, facts
 include "kind", decide() is pure). Reply with only the Python file content."""
@@ -203,7 +206,10 @@ interface, and the world's tool list with input schemas. Write three files:
    shared list is FACTS SPEC below; fields not in it are optional, so default them sensibly.
    following facts_schema and decision_schema. No I/O, no model calls, no randomness, no current time (use facts["now"]).
    Dates: `import frame_dates as dates` and use ONLY dates.within_months / within_days / add_months / add_days /
-   full_months_between / days_between / iso for date rules (conventions in the frame interface: "within the first
+   full_months_between / days_between / iso / on_or_after for date rules. A change order's "change_effective_from":
+   new rule iff dates.on_or_after(facts.get("opened_at") or facts["now"], config.get("change_effective_from")),
+   never a string comparison (a bare date and a timestamp on the same day must count as on/after).
+   (conventions in the frame interface: "within the first
    N months" means now < add_months(start, N); "within N days" includes day N), never your own month math.
    Argument order: the EARLIER date first, e.g. dates.within_months(joined, request_date, 12); a swapped call raises.
    The code must run on Python 3.11: inside an f-string never reuse the string's own quote character and never
@@ -214,6 +220,11 @@ interface, and the world's tool list with input schemas. Write three files:
    (await ctx.call(tool, **args)), reads customer text only through await ctx.read(text, {field: [allowed values] |
    "bool" | "string"}, ref), calls rules.decide, then performs the decided actions with idempotency keys from
    ctx.key(business ids...) - never from the request id - so a repeated request or duplicate event changes nothing.
+   The world's field names are unknown unless a tool description lists them: get the customer's message ONLY with
+   ctx.text_of(ticket) (never ticket.get("<guessed name>")), and read every other record field with
+   ctx.pick(record, "<name>", "<other likely spellings>"...). Label the message with ctx.read whenever the text
+   is not empty and the request type is not already a field of the ticket; a ticket whose type cannot be read
+   goes to a person with a note saying so.
    A delivery payload may carry ONLY an id (e.g. {"ticket_id": "G1"}): fetch the ticket, then the member/customer
    it names, with the world's read tools; never require a field in the payload that a read tool can supply. A
    customer message is never answered "rejected": if the ticket or member cannot be found or a read fails for
@@ -244,7 +255,9 @@ decide() returned). Change ONLY the code paths of the failing rules; every other
 because the checks that pass now must keep passing. Re-read the failing rules in the mold (boundaries, rounding,
 which parameter, which rules to cite, frame_dates conventions) before you edit.
 Frame conventions the fix must follow: date rules use ONLY frame_dates (dates.within_months(start, now, N) takes the
-EARLIER date first and is False at exactly N months; a "`at` is before `start`" error means swapped arguments; dates.within_days includes day N); 0 is a value (test `is None`), and a computed amount
+EARLIER date first and is False at exactly N months; a "`at` is before `start`" error means swapped arguments; dates.within_days includes day N;
+a change order applies iff dates.on_or_after(facts.get("opened_at") or facts["now"], config.get("change_effective_from")),
+never a string comparison); 0 is a value (test `is None`), and a computed amount
 of 0 gives the no-money outcome; facts.get("already_processed") -> duplicate no-op; facts.get("previous_decision")
 different from facts["decision"] -> contradiction (not a duplicate); numbers come from their own fact fields,
 never from free text; cite every rule that decided the action, amount or date; when a rule decides a fee or
@@ -673,7 +686,8 @@ class BuildLoop:
                        "\n\nCHANGE ORDER IN EFFECT (implement it; the code may still have only the old behaviour): "
                        "requests opened at or after parameters.change_effective_from follow these changed rules and "
                        "parameters, earlier requests keep the old ones (compare the request's own opening time, "
-                       "facts \"opened_at\" or else \"now\", using the full timestamp when one is given):\n" +
+                       "facts \"opened_at\" or else \"now\") with dates.on_or_after(request_time, "
+                       "config.get(\"change_effective_from\")), never a string comparison:\n" +
                        json.dumps({"rules": changed, "parameters": changed_p}, indent=1) +
                        "\nconfig.json already holds every mold parameter by name (CONFIG KEYS below).")
         user = ("MOLD:\n" + json.dumps(visible, indent=1) + "\n\nFACTS SPEC:\n" + json.dumps(spec) +
@@ -751,6 +765,17 @@ class BuildLoop:
             except subprocess.TimeoutExpired:
                 return ["handler smoke timed out (300 s)"]
         problems = []
+        try:
+            src = (repo / "handler.py").read_text(encoding="utf-8")
+        except OSError:
+            src = ""
+        if any(not ("approval" in x["kind"] or x["kind"].startswith("schedule")) for x in samples) \
+                and "text_of(" not in src:
+            # Gym rehearsal 2026-12-17: the handler read ticket.get("message_text") while the world calls it "body",
+            # so every real ticket arrived with no text, no type, and went to staff (the checks never see this).
+            problems.append("handler.py never calls ctx.text_of(ticket): the customer's message must be read with "
+                            "ctx.text_of(record), not record.get(<guessed field name>) - the world's field may be "
+                            "body, text, message or description, and a wrong guess sends every ticket to staff")
         lines = [l for l in p.stdout.splitlines() if l.startswith("{")]
         if not lines:
             return [f"handler smoke produced no result: {(p.stderr or p.stdout)[-600:]}"]

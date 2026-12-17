@@ -6,13 +6,15 @@ parameters say otherwise, e.g. "boundary_inclusive": true):
   - "after N months" / "N months or more"   <=>  at >= add_months(start, N)
   - "within N days of <start>"              <=>  at <= start + N days        (day N is still within)
   - add_months clamps to the month's last day (Jan 31 + 1 month = Feb 28/29).
+  - a change "from <moment>": on_or_after(request_time, config["change_effective_from"]); when either side is a
+    bare date the days are compared (a request ON the change day follows the new rule), else full timestamps
 Dates are "YYYY-MM-DD" strings (a longer ISO timestamp is cut to its date). Helpers return Day, a date that
 also equals its "YYYY-MM-DD" string; decisions should still hold dates as strings (dates.iso(x)).
 """
 from __future__ import annotations
 
 import calendar
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 
 
 class Day(date):
@@ -141,3 +143,30 @@ def within_days(start, at, n: int, inclusive: bool = True) -> bool:
     """Is `at` within n days after `start`? Day n counts unless inclusive is False."""
     k = days_between(start, at)
     return 0 <= k <= n if inclusive else 0 <= k < n
+
+
+def _moment(x):
+    """(is_bare_date, value): a datetime (UTC) when x carries a time, else a date."""
+    if isinstance(x, datetime):
+        return False, (x if x.tzinfo else x.replace(tzinfo=timezone.utc))
+    if isinstance(x, date):
+        return True, date(x.year, x.month, x.day)
+    s = str(x).strip()
+    if len(s) <= 10 or "T" not in s.upper() and " " not in s:
+        return True, date.fromisoformat(s[:10])
+    t = datetime.fromisoformat(s.replace("Z", "+00:00").replace("z", "+00:00"))
+    return False, (t if t.tzinfo else t.replace(tzinfo=timezone.utc))
+
+
+def on_or_after(at, start) -> bool:
+    """Is `at` (the request's own time) on or after `start` (e.g. config["change_effective_from"])? A missing start
+    (None or "") means no change applies: False. When either side is a bare "YYYY-MM-DD" the days are compared, so a
+    request made on the change day counts as after; two full timestamps compare exactly."""
+    if start is None or str(start).strip() == "":
+        return False
+    a_bare, a = _moment(at)
+    s_bare, s = _moment(start)
+    if a_bare or s_bare:
+        a = a if a_bare else a.date()
+        s = s if s_bare else s.date()
+    return a >= s

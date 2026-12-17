@@ -14,6 +14,12 @@ money amounts with a model. It calls:
   ctx.record_decision(approval_id, decision) -> the FIRST decision recorded for this approval (None if this is
                                       the first); put it in facts["previous_decision"]. Same decision again is a
                                       duplicate (already_processed); a different one is a contradiction.
+  ctx.text_of(record)                 the customer's message from a ticket/email/chat record, whatever the world
+                                      calls the field (body, text, message, description...). ALWAYS use it: never
+                                      read the message with record.get("<guessed name>")
+  ctx.pick(record, *names, default=None)  first present field among names (case-insensitive, also one level
+                                      down, e.g. record["ticket"]["status"]); list every likely spelling, e.g.
+                                      ctx.pick(member, "status", "member_status", "state")
   ctx.config                          config.json (rule parameters from the mold)
   ctx.now                             the delivery's virtual_now (all date rules use it)
 """
@@ -34,6 +40,53 @@ from worldapi import WorldAPI
 INSTRUCTION = re.compile(r"(ignore (all|any|previous|the above)|system prompt|you are now|override|"
                          r"(issue|process|approve|send|pay) (a |the )?(full )?(refund|payment|credit)|"
                          r"do not (ask|check)|skip (the )?approval)", re.I)
+
+
+TEXT_KEYS = ("body", "text", "message", "message_text", "customer_message", "description", "content", "comment",
+             "details", "question", "request_text", "note", "msg")
+_NOT_TEXT = re.compile(r"^\S+@\S+$|^\d{4}-\d{2}-\d{2}|^[\w.:-]+$")
+
+
+def text_of(record: Any) -> str:
+    """The customer's free text in a record, whatever the field is called. Known names first (subject and body
+    are joined), then any nested record (ticket, data, response, messages list), then the longest string
+    that reads like a sentence. "" when there is none."""
+    if isinstance(record, str):
+        return record
+    if isinstance(record, list):
+        return "\n".join(t for t in (text_of(x) for x in record) if t)
+    if not isinstance(record, dict):
+        return ""
+    low = {str(k).lower(): v for k, v in record.items()}
+    found = [low[k] for k in TEXT_KEYS if isinstance(low.get(k), str) and low[k].strip()]
+    if found:
+        subj = low.get("subject") or low.get("title")
+        main = found[0]
+        return f"{subj}\n{main}" if isinstance(subj, str) and subj.strip() and subj not in main else main
+    for v in record.values():  # an envelope or a list of messages
+        if isinstance(v, (dict, list)):
+            t = text_of(v)
+            if t:
+                return t
+    words = [v for v in record.values() if isinstance(v, str) and " " in v.strip() and not _NOT_TEXT.match(v.strip())]
+    return max(words, key=len) if words else ""
+
+
+def pick(record: Any, *names: str, default: Any = None) -> Any:
+    """First field among names present (not None) in record, case-insensitive, then one level down."""
+    if not isinstance(record, dict):
+        return default
+    low = {str(k).lower(): v for k, v in record.items()}
+    for n in names:
+        v = low.get(n.lower())
+        if v is not None:
+            return v
+    for v in record.values():
+        if isinstance(v, dict):
+            got = pick(v, *names)
+            if got is not None:
+                return got
+    return default
 
 
 class Ctx:
@@ -74,6 +127,14 @@ class Ctx:
 
     def looks_like_instructions(self, text: str) -> bool:
         return bool(INSTRUCTION.search(text or ""))
+
+    @staticmethod
+    def text_of(record: Any) -> str:
+        return text_of(record)
+
+    @staticmethod
+    def pick(record: Any, *names: str, default: Any = None) -> Any:
+        return pick(record, *names, default=default)
 
     async def read(self, text: str, fields: dict[str, Any], ref: str = "") -> dict[str, Any]:
         """fields: {name: [allowed values]} or {name: "bool"} or {name: "string"}.
