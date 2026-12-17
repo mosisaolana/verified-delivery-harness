@@ -228,3 +228,33 @@ def test_mold_parameters_as_list_are_accepted(tmp_path):
     sync_config(tmp_path, {"parameters": [{"name": "days", "value": 30}]})
     import json
     assert json.loads((tmp_path / "config.json").read_text()) == {"days": 30}
+
+
+def test_iso_result_works_as_a_date():
+    """Gym rehearsal 2026-12-17: the builder used dates.iso(x) as a date (.month, .replace); it crashed."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("fd", Path(__file__).resolve().parents[1] / "templates" / "rule_app" / "frame_dates.py")
+    fd = importlib.util.module_from_spec(spec); spec.loader.exec_module(fd)
+    s = fd.iso("2025-02-22T10:00:00Z")
+    assert s == "2025-02-22" and isinstance(s, str) and s.month == 2 and s.year == 2025
+    assert s.replace(month=3, day=1) == "2025-03-01" and s <= fd.iso("2025-03-08")
+    assert fd.days_between(s, "2025-03-08") == 14 and json.dumps({"d": s}) == '{"d": "2025-02-22"}'
+
+
+def test_gate_reports_a_crash_with_its_line(tmp_path):
+    """A check that crashes the product's decide() must reach the builder as 'raised ... at rules.py line N'."""
+    from harness.build_loop import CONFTEST
+    from harness.gate import run_gate
+    from harness.records import Records
+    prod, checks = tmp_path / "prod", tmp_path / "checks"
+    prod.mkdir(); checks.mkdir()
+    (prod / "config.json").write_text("{}")
+    (prod / "frame_dates.py").write_text((Path(__file__).resolve().parents[1] / "templates" / "rule_app" /
+                                          "frame_dates.py").read_text())
+    (prod / "rules.py").write_text("def decide(facts, config):\n    return facts['start'].month\n")
+    (checks / "conftest.py").write_text(CONFTEST)
+    (checks / "test_rules.py").write_text("from conftest import decide, CONFIG\n\n"
+                                          "def test_R1_x():\n    assert decide({'start': '2025-01-01'}, CONFIG)['amount'] == 1\n")
+    res = run_gate(Records(tmp_path / "rec"), "p", "v1", prod, checks, runs=1)
+    calls = res["runs"][0]["calls"]
+    assert not res["passed"] and "AttributeError" in json.dumps(calls) and "rules.py line 2" in json.dumps(calls), calls

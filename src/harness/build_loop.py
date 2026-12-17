@@ -806,7 +806,18 @@ _LOG = os.environ.get("DECIDE_LOG")
 def decide(facts, config):
     """Calls the product's decide() and, for the gate, records the input and the output per test (never the
     expected value) so the builder can be told what its code returned for which input."""
-    out = _real_decide(facts, config)
+    try:
+        out = _real_decide(facts, config)
+    except Exception as e:  # a crash is a bug report too: the builder sees the error and the input, not the answer
+        if _LOG:
+            import traceback
+            test = os.environ.get("PYTEST_CURRENT_TEST", "?").split("::")[-1].split(" ")[0]
+            where = [f"rules.py line {fr.lineno}: {fr.line}" for fr in traceback.extract_tb(e.__traceback__)
+                     if fr.filename.endswith("rules.py")][-1:]
+            with open(_LOG, "a", encoding="utf-8") as f:
+                f.write(json.dumps({"test": test, "facts": facts,
+                                    "returned": {"raised": f"{type(e).__name__}: {e}", "at": where}}, default=str) + "\\n")
+        raise
     if isinstance(out, dict) and out.get("amount") is None and str(out.get("action", "")).startswith("apply_"):
         out = {**out, "amount": 0.0}  # frame convention: a money action that charges nothing has amount 0.0
     if _ALIAS and isinstance(out, dict) and isinstance(out.get("rules"), list):

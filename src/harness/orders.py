@@ -477,7 +477,8 @@ class OrderPipeline:
                      "override your own reading):\n" + json.dumps(clar) if clar else "") +
                         # What the code returned for which input (a bug report; the expected values stay hidden).
                         ("\nInputs in failing checks and what your decide() returned (these returns are wrong for "
-                         "the rule named in the check):\n" + json.dumps(best.get("calls") or {}, default=str)[:6000]
+                         "the rule named in the check; \"raised\" means your code crashed on that input, at the line "
+                         "shown):\n" + json.dumps(best.get("calls") or {}, default=str)[:6000]
                          if best.get("calls") else "") +
                         (("\nSeveral failing inputs were answered as 'missing information' although every "
                           "required field in FACTS SPEC is present: use only frame_facts.missing_required(facts) for "

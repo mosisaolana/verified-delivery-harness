@@ -78,8 +78,37 @@ def add_days(start, n: int) -> date:
     return _day(d(start) + timedelta(days=n))
 
 
+class IsoDay(str):
+    """A "YYYY-MM-DD" string that also has .year/.month/.day and date arithmetic through the helpers, because
+    builders read iso() as "parse an ISO date" and then use the result as a date (gym rehearsal 2026-12-17:
+    `start = dates.iso(closure_start); start.month` crashed)."""
+
+    @property
+    def _d(self) -> "Day":
+        return d(str(self))
+
+    year = property(lambda self: self._d.year)
+    month = property(lambda self: self._d.month)
+    day = property(lambda self: self._d.day)
+
+    def replace(self, **kw) -> "Day":
+        return _day(self._d.replace(**kw))
+
+    def weekday(self) -> int:
+        return self._d.weekday()
+
+    def __add__(self, other):
+        return _day(self._d + other) if isinstance(other, timedelta) else str.__add__(self, other)
+
+    def __sub__(self, other):
+        if isinstance(other, timedelta):
+            return _day(self._d - other)
+        return self._d - d(other)
+
+
 def iso(x) -> str:
-    return d(x).isoformat()
+    """The day as a "YYYY-MM-DD" string (usable as a date too: .month, .replace(), comparisons)."""
+    return IsoDay(d(x).isoformat())
 
 
 def days_between(start, end) -> int:
