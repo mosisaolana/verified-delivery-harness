@@ -510,3 +510,85 @@ asyncio.run(go())
     assert r["asked"] == [["doctor_note_present", "freeze_months_requested", "intent", "medical_freeze"]]
     assert r["a"]["amount"] == 0.0 and r["a"]["months"] == 1  # the message's facts reached decide
     assert r["b"]["handler_set"] is False and r["b"]["amount"] == 10.0  # a fact the handler set explicitly stands
+
+
+def test_hunt_run11_12_fixes(tmp_path):
+    """Error hunt after gym run 13: text facts never carry money or record facts, a bool never said is not False,
+    records win, pending facts keep them, extras come only from the ticket's message; unpaid covers any paid
+    action; approval id rewrite only touches ticket-like ids."""
+    import json as _j
+    import shutil
+    import subprocess
+    for f in FRAME.iterdir():
+        if f.is_file():
+            shutil.copy(f, tmp_path / f.name)
+    (tmp_path / "facts_spec.json").write_text(_j.dumps({"ticket.created": {
+        "required": ["intent"], "optional": ["medical_freeze", "doctor_note_present", "refund_amount",
+                                             "is_student", "freeze_months_requested", "injury"]}}))
+    (tmp_path / "mold.json").write_text(_j.dumps({"facts_schema": {
+        "medical_freeze": "bool", "doctor_note_present": "bool", "refund_amount": "number", "is_student": "bool",
+        "freeze_months_requested": "number", "injury": "bool"}}))
+    (tmp_path / "rules.py").write_text("def decide(facts, config):\n    return {'action': 'x', 'seen': dict(facts)}\n")
+    script = '''
+import asyncio, json, ctx as C, rules
+from state import State
+C.track_decisions(rules)
+async def go():
+    c = C.Ctx(None, State("s.db", "t"), {}, None, "r1")
+    c.kind = "ticket.created"
+    asked = []
+    async def fake(text, fields, ref=""):
+        asked.append([text[:7], sorted(fields)])
+        return {k: (True if k == "medical_freeze" else False if v == "bool" else 2 if v == "number" else "freeze")
+                for k, v in fields.items()}
+    c._read = fake
+    c.seen.append(C.as_record({"member": {"medical_freeze": False}}))
+    msg = c.text_of({"subject": "freeze", "body": "Surgery next week, note attached, two months"})
+    await c.read("Freeze my membership please", {"intent": ["freeze", "other"]})
+    await c.read(msg, {"intent": ["freeze", "other"]})
+    facts = {"intent": "freeze"}
+    d = rules.decide(facts, {})
+    c.save_pending("ap-9", {"ticket_id": "T1"})
+    print(json.dumps({"asked": asked, "text": c.text_facts, "seen": d["seen"], "handler": facts,
+                      "pending": c.state.get("pending:ap-9")["facts"],
+                      "book": C.unpaid_decision([{"action": "book_class", "amount": 15}], [("book", {})]),
+                      "offer": C.unpaid_decision([{"action": "offer_credit", "amount": 15}], []),
+                      "hold": C.unpaid_decision([{"action": "hold_membership", "amount": 10}], [])}))
+asyncio.run(go())
+'''
+    p = subprocess.run([sys.executable, "-c", script], cwd=tmp_path, capture_output=True, text=True, timeout=60)
+    assert p.stdout.strip(), p.stderr[-2000:]
+    r = _j.loads(p.stdout.strip().splitlines()[-1])
+    assert r["asked"][0] == ["Freeze ", ["intent"]]  # a subject line is not the message: no extras read from it
+    assert r["asked"][1][1] == ["doctor_note_present", "freeze_months_requested", "injury", "intent",
+                                "medical_freeze"]  # no refund_amount, no is_student
+    assert r["text"] == {"medical_freeze": True, "freeze_months_requested": 2}  # unsaid bools are not stored
+    assert "medical_freeze" not in r["seen"]  # a record read in this delivery holds it: the record wins
+    assert r["seen"]["freeze_months_requested"] == 2 and r["handler"]["freeze_months_requested"] == 2
+    assert r["pending"]["medical_freeze"] is True and r["pending"]["ticket_id"] == "T1"
+    assert r["book"] and r["hold"] and r["offer"] is None
+
+
+def test_hunt_unpaid_handover_failure_defers_and_id_fix_scope(tmp_path):
+    rules_src = "def decide(facts, config):\n    return {'action': 'apply_cancel', 'amount': 25.0}\n"
+    handler_src = '''
+import rules
+def entity_of(kind, payload):
+    return "e"
+async def handle(kind, payload, ctx):
+    if kind == "approval.decided":
+        await ctx.call("resolve_request", request_id=payload["approval_id"], ticket_id=payload["approval_id"])
+        return {"status": "handled", "summary": "ok"}
+    if payload["ticket_id"] == "T0":
+        ctx.save_pending("ap-5", {"ticket_id": "T0", "request_id": "rq-x"})
+        await ctx.call("helpdesk_reply", ticket_id="T0", text="asked")
+        return {"status": "deferred", "summary": "asked"}
+    rules.decide({}, {})
+    await ctx.call("membership_cancel", ticket_id=payload["ticket_id"])
+    return {"status": "handled", "summary": "cancelled"}
+'''
+    r = _app_run(tmp_path, rules_src, handler_src, [
+        ("ticket.created", {"ticket_id": "G1"}), ("ticket.created", {"ticket_id": "T0"}),
+        ("approval.decided", {"approval_id": "ap-5", "decision": "approved"})], world_fail=("helpdesk_note",))
+    assert r["out"][0]["status"] == "deferred" and "will retry" in r["out"][0]["summary"]
+    assert ["resolve_request", "T0"] in r["calls"]  # ticket_id rewritten; request_id kept (not checked by helper)

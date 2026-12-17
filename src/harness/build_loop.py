@@ -807,13 +807,13 @@ class BuildLoop:
                                 "Fetch what the delivery does not carry with the read tools; a ticket you cannot "
                                 "read or decide must still be handed to a person (note + status, or an "
                                 "escalation tool)")
-            elif r.get("unpaid"):
+            if r.get("unpaid"):  # its own check: a delivery that is also "rejected" still reports that
                 u = r["unpaid"]
                 problems.append(f"{r['kind']} {json.dumps(r['payload'])}: decided {u.get('action')} with amount "
                                 f"{u.get('amount')} but moved no money (writes {r.get('writes')}). Charge or refund "
                                 "the decided amount with the world's billing/payment tool as well as the action "
                                 "itself (a cancel with a fee = cancel AND charge)")
-            elif customer and r.get("status") == "rejected":
+            if customer and r.get("status") == "rejected":
                 problems.append(f"{r['kind']} {json.dumps(r['payload'])}: answered rejected ({r.get('summary')}); "
                                 f"reads {r.get('reads')}, writes {r.get('writes')}")
         return problems

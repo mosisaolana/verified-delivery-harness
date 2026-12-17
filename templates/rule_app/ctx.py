@@ -271,10 +271,12 @@ _MOVES_MONEY = re.compile(r"refund|charge|credit|pay|fee|bill|invoice|cancel|fre
 
 from frame_facts import quarantine_cases  # noqa: E402,F401  (re-exported for the harness and tests)
 
+_TICKET_KEY = re.compile(r"^(ticket|message|email|chat|case|conversation|thread)_?id$", re.I)
 # Decisions rules.decide returned in the current delivery (track_decisions; the Ctx of the delivery owns the list).
 DECISIONS: ContextVar[list | None] = ContextVar("DECISIONS", default=None)
 _MONEY_TOOL = re.compile(r"refund|charge|credit|pay|bill|invoice|fee|debit", re.I)
-_NOT_DONE = re.compile(r"approv|escalat|review|deny|denied|reject|declin|hold|pending|wait", re.I)
+_NOT_DONE = re.compile(r"approv|escalat|review|deny|denied|reject|declin|pending|wait|offer|quote|inform|"
+                       r"propos|estimat|^reply|^ask|^no_?op|^none$", re.I)
 
 
 # Facts the customer's message stated (Ctx.read reads them beside the handler's own labels); decide() gets the
@@ -284,6 +286,10 @@ TEXT_FACTS: ContextVar[dict | None] = ContextVar("TEXT_FACTS", default=None)
 _HERE = os.path.dirname(os.path.abspath(__file__))
 _NOT_FROM_TEXT = {"kind", "now", "decision", "approval_id", "already_processed", "previous_decision", "event_id",
                   "amount", "run_date"}
+# A customer never sets money or what the records hold about them: amounts, balances, prices, counts used so far.
+_MONEY_OR_RECORD = re.compile(r"amount|fee|price|cost|cents|balance|total|refund|charge|credit|paid|owed|rate|"
+                              r"limit|cap|threshold|spent|used|already|this_year|so_far|count|tenure|since|"
+                              r"student|status|standing|plan|tier|age|score", re.I)
 
 
 def text_fact_fields(kind: str) -> dict[str, str]:
@@ -296,7 +302,7 @@ def text_fact_fields(kind: str) -> dict[str, str]:
         return {}
     out = {}
     for f in list(spec.get("required") or []) + list(spec.get("optional") or []):
-        if f in _NOT_FROM_TEXT or f.endswith("_id") or f == "id":
+        if f in _NOT_FROM_TEXT or f.endswith("_id") or f == "id" or _MONEY_OR_RECORD.search(f):
             continue
         t = str(schema.get(f, "")).strip().lower()
         if t.startswith(("bool", "true/false")):
@@ -304,6 +310,14 @@ def text_fact_fields(kind: str) -> dict[str, str]:
         elif t.split(":")[0].split(" ")[0] in _NUMBER_TYPES:
             out[f] = "number"
     return out
+
+
+def _fill_from_seen(field: str) -> Any:
+    try:
+        from frame_facts import fill_from_seen
+        return fill_from_seen(field)
+    except Exception:  # noqa: BLE001
+        return None
 
 
 def track_decisions(rules_mod: Any) -> None:
@@ -315,9 +329,10 @@ def track_decisions(rules_mod: Any) -> None:
     def decide(facts: dict, config: dict) -> dict:
         said = TEXT_FACTS.get()
         if said and isinstance(facts, dict):
-            missing = {k: v for k, v in said.items() if facts.get(k) is None and v is not None}
+            missing = {k: v for k, v in said.items() if facts.get(k) is None and v is not None
+                       and _fill_from_seen(k) is None}  # a record's value wins (missing_required fills it)
             if missing:
-                facts = {**facts, **missing}
+                facts.update(missing)  # in place: the handler's dict (saved as pending facts) keeps them too
         out = real(facts, config)
         lst = DECISIONS.get()
         if lst is not None and isinstance(out, dict):
@@ -345,7 +360,7 @@ def unpaid_decision(decisions: list, write_calls: list[tuple[str, dict]]) -> dic
     d = decisions[-1]
     amt = _amount(d.get("amount"))
     act = str(d.get("action", ""))
-    if not amt or amt <= 0 or not _MOVES_MONEY.search(act) or _TO_PERSON.search(act) or _NOT_DONE.search(act) \
+    if not amt or amt <= 0 or not act or _TO_PERSON.search(act) or _NOT_DONE.search(act) \
             or d.get("needs_approval") is True:
         return None
     for tool, args in write_calls:
@@ -412,6 +427,7 @@ class Ctx:
         self.text_facts: dict[str, Any] = {}
         TEXT_FACTS.set(self.text_facts)
         self._text_read = False
+        self._message: str | None = None
         self.seen: list = []  # records read in this delivery (frame_facts fills empty required facts from them)
         try:
             import frame_facts
@@ -424,8 +440,7 @@ class Ctx:
             # Gym rehearsal 11: after an approval the handler replied to "ap-1" (the approval id) as if it were the
             # ticket. A ticket/message id argument equal to the approval id means the customer's ticket.
             for k, v in list(args.items()):
-                if isinstance(v, (str, int)) and str(v) in self.id_fix and "approval" not in k.lower() and \
-                        (k.lower().endswith("_id") or k.lower() == "id"):
+                if isinstance(v, (str, int)) and str(v) in self.id_fix and _TICKET_KEY.search(k):
                     args[k] = self.id_fix[str(v)]
         out = await self.world.call(tool, **args)
         if not READ_TOOL.search(tool):
@@ -454,6 +469,7 @@ class Ctx:
 
     def save_pending(self, approval_id: str, facts: dict, decision: dict | None = None) -> None:
         """Store what an approval is for, so the approval event can finish it (amount, member, target...)."""
+        facts = {**{k: v for k, v in self.text_facts.items() if (facts or {}).get(k) is None}, **(facts or {})}
         data = {"facts": facts, "decision": decision or {}}
         self.state.put(f"pending:{approval_id}", data)
         self._last_pending = (str(approval_id), data)
@@ -492,9 +508,11 @@ class Ctx:
     def looks_like_instructions(self, text: str) -> bool:
         return bool(INSTRUCTION.search(text or ""))
 
-    @staticmethod
-    def text_of(record: Any) -> str:
-        return text_of(record)
+    def text_of(self, record: Any) -> str:
+        t = text_of(record)
+        if t and len(t.split()) >= 3 and self._message is None:
+            self._message = t  # the customer's message: the text the frame reads the extra facts from
+        return t
 
     @staticmethod
     def pick(record: Any, *names: str, default: Any = None) -> Any:
@@ -507,15 +525,17 @@ class Ctx:
         The first read of the customer's message also reads the other facts of this kind a message can state
         (text_fact_fields); decide() gets those the handler left out."""
         extra = {}
-        if not self._text_read and self.kind and isinstance(text, str) and len(text.split()) >= 3:
+        if not self._text_read and self.kind and isinstance(text, str) and len(text.split()) >= 3 and \
+                (self._message is None or text.strip() == self._message.strip()):
             self._text_read = True
             extra = {k: v for k, v in text_fact_fields(self.kind).items() if k not in fields}
         if not extra:
             return await self._read(text, fields, ref)
         got = await self._read(text, {**fields, **extra}, ref)
-        for k in extra:
-            if got.get(k) is not None:
-                self.text_facts[k] = got[k]
+        for k, t in extra.items():
+            v = got.get(k)
+            if (t == "bool" and v is True) or (t != "bool" and v is not None):  # a bool never said is not False
+                self.text_facts[k] = v
         return {k: got.get(k) for k in fields}
 
     async def _read(self, text: str, fields: dict[str, Any], ref: str = "") -> dict[str, Any]:

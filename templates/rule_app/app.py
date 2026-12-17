@@ -110,7 +110,8 @@ async def deliver(d: Delivery):
     if "approval" in kind and payload.get("approval_id") not in (None, ""):
         p = ctx.pending(str(payload["approval_id"])) or {}
         facts = p.get("facts") if isinstance(p.get("facts"), dict) else {}
-        tid = next((facts[k] for k in _ID_KEYS[:-2] + ("conversation_id",) if facts.get(k) not in (None, "")), None)
+        tid = next((facts[k] for k in ("ticket_id", "message_id", "email_id", "chat_id", "case_id", "conversation_id")
+                    if facts.get(k) not in (None, "")), None)
         if tid is not None and str(tid) != str(payload["approval_id"]):
             ctx.id_fix = {str(payload["approval_id"]): str(tid)}
         ctx.seen.clear()  # pending() above was the frame's own look, not the handler's
@@ -180,14 +181,16 @@ async def deliver(d: Delivery):
                       f"app moved no money for it. A team member needs to check and charge/refund ${amt}.")
             try:
                 done = await hand_to_person(ctx, kind, target, reason, "unpaid:" + dkey)
-            except Exception as e:  # noqa: BLE001
+            except Exception as e:  # noqa: BLE001  not handed over: the delivery comes again (event not recorded)
                 log.exception("hand-over failed")
-                done = []
-                res = {**res, "summary": f"{res.get('summary', '')}; UNPAID ${amt} and hand-over failed: "
-                                         f"{str(e)[:150]}"}
+                return {"status": "deferred", "summary": f"{res.get('summary', '')}; ${amt} decided but not moved "
+                                                         f"and the hand-over failed, will retry: {str(e)[:150]}"}
             if done:
                 res = {**res, "summary": f"{res.get('summary', '')} -> ${amt} decided but not moved: handed to a "
                                          f"person ({'; '.join(done)})"}
+            else:
+                res = {**res, "summary": f"{res.get('summary', '')} (${amt} decided but not moved; NOT handed to "
+                                         f"a person: no hand-over tool)"}
     status = res.get("status") if res.get("status") in ("handled", "deferred", "rejected") else "handled"
     out = {"status": status, "summary": str(res.get("summary", ""))[:2000]}
     if event_id:
