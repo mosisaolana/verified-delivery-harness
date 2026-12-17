@@ -501,6 +501,7 @@ class Ctx:
         self.decisions: list[dict] = []
         DECISIONS.set(self.decisions)
         self.id_fix: dict[str, str] = {}  # approval event: approval id -> the customer's ticket id (frame sets it)
+        self.pending_facts: dict = {}  # approval event: the request's saved facts (frame sets it)
         self.kind = ""  # the delivery kind (frame sets it): which facts a message can state
         self.text_facts: dict[str, Any] = {}
         TEXT_FACTS.set(self.text_facts)
@@ -520,6 +521,11 @@ class Ctx:
             for k, v in list(args.items()):
                 if isinstance(v, (str, int)) and str(v) in self.id_fix and _TICKET_KEY.search(k):
                     args[k] = self.id_fix[str(v)]
+        if self.pending_facts and not READ_TOOL.search(tool):
+            # Gym rehearsal 18: the approval handler took member_id/ticket_id from the event (None) for its calls.
+            for k, v in list(args.items()):
+                if v is None and self.pending_facts.get(k) not in (None, ""):
+                    args[k] = self.pending_facts[k]
         if not READ_TOOL.search(tool):
             # Gym rehearsal 14: the handler cancelled and charged the fee under the SAME idempotency key; the world
             # keeps one key space for all tools, so the charge came back as a replay and was never made. A key

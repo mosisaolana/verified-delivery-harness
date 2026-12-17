@@ -58,6 +58,13 @@ def _delivery_key(kind: str, payload: dict, request_id: str) -> str:
     return f"{kind}:request:{request_id}"
 
 
+def _gives_up(decision: dict) -> bool:
+    from ctx import _TO_PERSON
+    act = str(decision.get("action", "")) if isinstance(decision, dict) else ""
+    return bool(act) and (bool(_TO_PERSON.search(act)) or "escalat" in act.lower()) and \
+        not re.search(r"duplicate|ignore|no_?op|noop", act, re.I)
+
+
 def _transient(e: BaseException) -> bool:
     """A world/transport outage (connection, timeout, MCP task group), not a bug in the handler: retry later."""
     seen = 0
@@ -115,6 +122,7 @@ async def deliver(d: Delivery):
                     if facts.get(k) not in (None, "")), None)
         if tid is not None and str(tid) != str(payload["approval_id"]):
             ctx.id_fix = {str(payload["approval_id"]): str(tid)}
+        ctx.pending_facts = dict(facts)
         ctx.seen.clear()  # pending() above was the frame's own look, not the handler's
     async with locks[entity]:
         try:
@@ -175,6 +183,23 @@ async def deliver(d: Delivery):
                                                        f"({'; '.join(done)})"}
             else:  # the world offers no way to hand over: say so loudly, keep the handler's own status
                 res = {**res, "summary": f"{res.get('summary', '')} (NOT handed to a person: no hand-over tool)"}
+        if "approval" in kind and not crashed and not ctx.writes and res.get("status") != "deferred" \
+                and ctx.decisions and _gives_up(ctx.decisions[-1]):
+            # Gym rehearsal 18: an approval the rules sent to a person, with nothing written anywhere: nobody
+            # would ever see it. Hand the request it belongs to over.
+            p = ctx.pending(str(payload.get("approval_id", ""))) or {}
+            target = {**(p.get("facts") or {}), **{k: v for k, v in payload.items() if v not in (None, "")}}
+            why = str(ctx.decisions[-1].get("reason") or ctx.decisions[-1].get("action"))[:200]
+            try:
+                done = await hand_to_person(ctx, kind, target, f"Approval {payload.get('approval_id')} "
+                                            f"({payload.get('decision') or payload.get('status')}) needs a person: "
+                                            f"{why}", _delivery_key("approval", target, d.request_id))
+            except Exception as e:  # noqa: BLE001
+                log.exception("hand-over failed")
+                return {"status": "deferred", "summary": f"approval hand-over failed, will retry: {str(e)[:200]}"}
+            handed = True
+            res = {**res, "summary": f"{res.get('summary', '')} -> " + (f"handed to a person ({'; '.join(done)})"
+                                                                       if done else "NOT handed over: no tool")}
         unpaid = None
         due = state.get(f"unpaid_due:{dkey}")  # a retry after a failed hand-over of unmoved money
         if not crashed and not handed and res.get("status") != "deferred" and not kind.startswith("schedule"):

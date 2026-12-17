@@ -45,11 +45,21 @@ def missing_required(facts: dict) -> list[str]:
     for f in required_for(facts):
         if _absent(facts, f):
             v = fill_from_seen(f)
+            if v is None and SEEN.get() is not None and _TARGET.search(f):
+                # Gym rehearsal 18: an approved $125 refund escalated for a missing "target" (refund target,
+                # member/payment id) that no record names. Money goes back to the customer it came from.
+                v = next((facts.get(k) for k in _OWNER if facts.get(k) not in (None, "")), None)
+                if v is None:
+                    v = next((x for x in (fill_from_seen(k) for k in _OWNER) if x not in (None, "")), None)
             if v is not None:
                 facts[f] = v
                 continue
             out.append(f)
     return out
+
+
+_TARGET = re.compile(r"^(refund_|payment_|money_)?(target|destination|payee|recipient|refund_to|pay_to)(_id)?$", re.I)
+_OWNER = ("member_id", "customer_id", "account_id", "user_id", "client_id")
 
 
 # Records the app read from the world during the current delivery (ctx.call appends them). Live only: the gate's

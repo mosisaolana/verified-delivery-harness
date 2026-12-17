@@ -308,7 +308,7 @@ def test_numeric_text_facts_become_numbers_for_decide(tmp_path):
     assert seen["requested_months"] == 2 and seen["ticket_id"] == "123" and seen["now"] == "2026-12-18"
 
 
-def _app_run(tmp_path, rules_src, handler_src, deliveries, quarantine=None, world_fail=()):
+def _app_run(tmp_path, rules_src, handler_src, deliveries, quarantine=None, world_fail=(), files=None):
     import json as _j
     import shutil
     import subprocess
@@ -320,6 +320,8 @@ def _app_run(tmp_path, rules_src, handler_src, deliveries, quarantine=None, worl
         (tmp_path / "quarantine.json").write_text(_j.dumps(quarantine))
     (tmp_path / "rules.py").write_text(rules_src)
     (tmp_path / "handler.py").write_text(handler_src)
+    for name, text in (files or {}).items():
+        (tmp_path / name).write_text(text)
     script = f'''
 import asyncio, json, httpx
 import app
@@ -738,3 +740,52 @@ async def handle(kind, payload, ctx):
                                                      ("ticket.created", {"ticket_id": "G1", "event_id": "later"})])
     assert ["helpdesk_note", "G1"] not in r["calls"]  # charged this time: no hand-over, marker cleared
     assert all("not moved" not in o["summary"] for o in r["out"])
+
+
+def test_run18_approval_with_event_only_facts_pays(tmp_path):
+    """Gym rehearsal 18: the approval handler built facts from the event (ticket/member/amount/target None);
+    decide escalated for the missing required "target" and nothing was written anywhere."""
+    import json as _j
+    spec = {"approval.decided": {"required": ["amount", "member_id", "target", "ticket_id", "decision"]},
+            "ticket.created": {"required": []}}
+    rules_src = """
+from frame_facts import missing_required
+def decide(facts, config):
+    if facts.get("kind") == "approval.decided":
+        if missing_required(facts):
+            return {"action": "escalate", "amount": None, "reason": "missing " + ",".join(missing_required(facts))}
+        return {"action": "apply_refund", "amount": facts["amount"], "target": facts["target"]}
+    return {"action": "request_approval", "amount": 125.0, "needs_approval": True}
+"""
+    handler_src = """
+import rules
+def entity_of(kind, payload):
+    return "e"
+async def handle(kind, payload, ctx):
+    if kind == "approval.decided":
+        member_id = payload.get("member_id")
+        ticket_id = payload.get("ticket_id")
+        f = {"kind": kind, "approval_id": payload["approval_id"], "decision": payload["decision"],
+             "member_id": member_id, "ticket_id": ticket_id, "amount": None, "target": None}
+        d = rules.decide({**ctx.pending(payload["approval_id"])["facts"], **f}, {})
+        if d["action"] == "apply_refund":
+            await ctx.call("billing_refund", member_id=member_id, amount=d["amount"])
+            await ctx.call("helpdesk_reply", ticket_id=ticket_id, body="refunded")
+            return {"status": "handled", "summary": "refunded"}
+        return {"status": "handled", "summary": "Escalated " + d.get("reason", "")}
+    d = rules.decide({"kind": kind}, {})
+    ctx.save_pending("ap-1", {"ticket_id": "G4", "member_id": "M4"}, d)
+    await ctx.call("helpdesk_reply", ticket_id="G4", body="awaiting approval")
+    return {"status": "deferred", "summary": "asked"}
+"""
+    r = _app_run(tmp_path, rules_src, handler_src, [("ticket.created", {"ticket_id": "G4"}),
+                                                     ("approval.decided", {"approval_id": "ap-1", "decision": "approved"})],
+                 files={"facts_spec.json": _j.dumps(spec)})
+    assert r["out"][1]["summary"] == "refunded", r
+    assert ["billing_refund", None] in r["calls"] and ["helpdesk_reply", "G4"] in r["calls"]
+    # an approval the rules give up on is handed over, not dropped
+    r = _app_run(tmp_path, rules_src.replace('"target"]', '"target"]').replace(
+        'if missing_required(facts):', 'if True:'), handler_src,
+        [("approval.decided", {"approval_id": "ap-1", "decision": "approved", "event_id": "e2"})],
+        files={"facts_spec.json": _j.dumps(spec)})
+    assert "handed to a person" in r["out"][0]["summary"] and ["helpdesk_note", "G4"] in r["calls"], r
