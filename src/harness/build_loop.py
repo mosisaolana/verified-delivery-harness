@@ -232,7 +232,10 @@ interface, and the world's tool list with input schemas. Write three files:
    freeze or booking (a cancel with a $25 fee is membership cancel AND a $25 charge; replying "a fee applies"
    without charging it is a wrong outcome). Label the message with ctx.read whenever the text
    is not empty and the request type is not already a field of the ticket; a ticket whose type cannot be read
-   goes to a person with a note saying so.
+   goes to a person with a note saying so. Every fact of FACTS SPEC that the customer's message can state (a
+   medical reason, a doctor's note, months or days asked for, a date) is read with ctx.read in that same call, never
+   only picked from records: a fact you leave out of decide() silently takes its default (a medical freeze then
+   costs a fee).
    A delivery payload may carry ONLY an id (e.g. {"ticket_id": "G1"}): fetch the ticket, then the member/customer
    it names, with the world's read tools; never require a field in the payload that a read tool can supply. A
    customer message is never answered "rejected": if the ticket or member cannot be found or a read fails for

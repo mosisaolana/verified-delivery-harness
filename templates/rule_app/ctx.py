@@ -277,6 +277,35 @@ _MONEY_TOOL = re.compile(r"refund|charge|credit|pay|bill|invoice|fee|debit", re.
 _NOT_DONE = re.compile(r"approv|escalat|review|deny|denied|reject|declin|hold|pending|wait", re.I)
 
 
+# Facts the customer's message stated (Ctx.read reads them beside the handler's own labels); decide() gets the
+# ones the handler left out. Gym rehearsal 12: the handler never read medical_freeze / doctor_note_present from
+# "doctor's note attached", so a medical freeze was charged $10 like a normal one.
+TEXT_FACTS: ContextVar[dict | None] = ContextVar("TEXT_FACTS", default=None)
+_HERE = os.path.dirname(os.path.abspath(__file__))
+_NOT_FROM_TEXT = {"kind", "now", "decision", "approval_id", "already_processed", "previous_decision", "event_id",
+                  "amount", "run_date"}
+
+
+def text_fact_fields(kind: str) -> dict[str, str]:
+    """{fact: "bool"|"number"} for the facts of this delivery kind (facts_spec.json) whose type (mold facts_schema)
+    a message can state. Empty without the files."""
+    try:
+        spec = json.load(open(os.path.join(_HERE, "facts_spec.json"), encoding="utf-8")).get(kind) or {}
+        schema = json.load(open(os.path.join(_HERE, "mold.json"), encoding="utf-8")).get("facts_schema") or {}
+    except (OSError, ValueError, AttributeError):
+        return {}
+    out = {}
+    for f in list(spec.get("required") or []) + list(spec.get("optional") or []):
+        if f in _NOT_FROM_TEXT or f.endswith("_id") or f == "id":
+            continue
+        t = str(schema.get(f, "")).strip().lower()
+        if t.startswith(("bool", "true/false")):
+            out[f] = "bool"
+        elif t.split(":")[0].split(" ")[0] in _NUMBER_TYPES:
+            out[f] = "number"
+    return out
+
+
 def track_decisions(rules_mod: Any) -> None:
     """Wrap rules.decide (outermost, before handler imports it) so the frame sees what was decided."""
     real = getattr(rules_mod, "decide", None)
@@ -284,6 +313,11 @@ def track_decisions(rules_mod: Any) -> None:
         return
 
     def decide(facts: dict, config: dict) -> dict:
+        said = TEXT_FACTS.get()
+        if said and isinstance(facts, dict):
+            missing = {k: v for k, v in said.items() if facts.get(k) is None and v is not None}
+            if missing:
+                facts = {**facts, **missing}
         out = real(facts, config)
         lst = DECISIONS.get()
         if lst is not None and isinstance(out, dict):
@@ -374,6 +408,10 @@ class Ctx:
         self.decisions: list[dict] = []
         DECISIONS.set(self.decisions)
         self.id_fix: dict[str, str] = {}  # approval event: approval id -> the customer's ticket id (frame sets it)
+        self.kind = ""  # the delivery kind (frame sets it): which facts a message can state
+        self.text_facts: dict[str, Any] = {}
+        TEXT_FACTS.set(self.text_facts)
+        self._text_read = False
         self.seen: list = []  # records read in this delivery (frame_facts fills empty required facts from them)
         try:
             import frame_facts
@@ -465,7 +503,22 @@ class Ctx:
     async def read(self, text: str, fields: dict[str, Any], ref: str = "") -> dict[str, Any]:
         """fields: {name: [allowed values]} or {name: "bool"} or {name: "string"}.
         Also {name: "number"} (int/float/integer): the answer comes back as a number, or None.
-        Returns a dict with exactly those names; invalid values become None (or False for bool)."""
+        Returns a dict with exactly those names; invalid values become None (or False for bool).
+        The first read of the customer's message also reads the other facts of this kind a message can state
+        (text_fact_fields); decide() gets those the handler left out."""
+        extra = {}
+        if not self._text_read and self.kind and isinstance(text, str) and len(text.split()) >= 3:
+            self._text_read = True
+            extra = {k: v for k, v in text_fact_fields(self.kind).items() if k not in fields}
+        if not extra:
+            return await self._read(text, fields, ref)
+        got = await self._read(text, {**fields, **extra}, ref)
+        for k in extra:
+            if got.get(k) is not None:
+                self.text_facts[k] = got[k]
+        return {k: got.get(k) for k in fields}
+
+    async def _read(self, text: str, fields: dict[str, Any], ref: str = "") -> dict[str, Any]:
         cache = f"read:{hashlib.sha256((text + json.dumps(fields, sort_keys=True)).encode()).hexdigest()[:20]}"
         hit = self.state.get(cache)
         if hit is not None:

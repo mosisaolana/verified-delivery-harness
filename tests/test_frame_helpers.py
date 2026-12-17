@@ -461,3 +461,52 @@ async def handle(kind, payload, ctx):
     assert out[3]["status"] == "deferred" and ["helpdesk_note", "G9"] not in r["calls"]  # approval asked: not unpaid
     assert ["helpdesk_reply", "G9"] in r["calls"] and ["helpdesk_reply", "ap-1"] not in r["calls"]
     assert "not moved" not in out[4]["summary"]
+
+
+def test_run12_message_facts_reach_decide(tmp_path):
+    """Gym rehearsal 12: the handler labelled the intent but never read medical_freeze / doctor_note_present, so a
+    medical freeze with a doctor's note was charged $10. The first ctx.read of the message reads them too."""
+    import json as _j
+    import shutil
+    import subprocess
+    for f in FRAME.iterdir():
+        if f.is_file():
+            shutil.copy(f, tmp_path / f.name)
+    (tmp_path / "facts_spec.json").write_text(_j.dumps({"ticket.created": {
+        "required": ["intent", "member_id", "now"],
+        "optional": ["medical_freeze", "doctor_note_present", "freeze_months_requested", "closure_start"]}}))
+    (tmp_path / "mold.json").write_text(_j.dumps({"facts_schema": {
+        "intent": "string: one of freeze, other", "member_id": "string", "now": "string",
+        "medical_freeze": "bool: medical freeze", "doctor_note_present": "bool: note attached",
+        "freeze_months_requested": "number: months", "closure_start": "string YYYY-MM-DD"}}))
+    (tmp_path / "rules.py").write_text(
+        "def decide(facts, config):\n"
+        "    free = facts.get('medical_freeze') and facts.get('doctor_note_present')\n"
+        "    return {'action': 'apply_freeze', 'amount': 0.0 if free else 10.0, 'medical_freeze': facts.get('medical_freeze'),"
+        " 'months': facts.get('freeze_months_requested'), 'handler_set': facts.get('doctor_note_present')}\n")
+    script = '''
+import asyncio, json, ctx as C, rules
+from state import State
+C.track_decisions(rules)
+async def go():
+    c = C.Ctx(None, State("s.db", "t"), {}, None, "r1")
+    c.kind = "ticket.created"
+    asked = []
+    async def fake(text, fields, ref=""):
+        asked.append(sorted(fields))
+        return {k: ("freeze" if k == "intent" else True if v == "bool" else 1 if v == "number" else None)
+                for k, v in fields.items()}
+    c._read = fake
+    labels = await c.read("Knee surgery, doctor's note attached, please freeze one month", {"intent": ["freeze", "other"]})
+    a = rules.decide({"intent": labels["intent"], "member_id": "M1"}, {})
+    b = rules.decide({"intent": "freeze", "member_id": "M1", "doctor_note_present": False}, {})
+    print(json.dumps({"labels": labels, "asked": asked, "a": a, "b": b}))
+asyncio.run(go())
+'''
+    p = subprocess.run([sys.executable, "-c", script], cwd=tmp_path, capture_output=True, text=True, timeout=60)
+    assert p.stdout.strip(), p.stderr[-2000:]
+    r = _j.loads(p.stdout.strip().splitlines()[-1])
+    assert r["labels"] == {"intent": "freeze"}  # the handler gets only what it asked for
+    assert r["asked"] == [["doctor_note_present", "freeze_months_requested", "intent", "medical_freeze"]]
+    assert r["a"]["amount"] == 0.0 and r["a"]["months"] == 1  # the message's facts reached decide
+    assert r["b"]["handler_set"] is False and r["b"]["amount"] == 10.0  # a fact the handler set explicitly stands

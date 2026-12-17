@@ -106,6 +106,7 @@ async def deliver(d: Delivery):
     kind = d.kind or ""
     customer = bool(CUSTOMER_KIND.search(kind)) and "approval" not in kind
     dkey = _delivery_key(kind, payload, d.request_id)
+    ctx.kind = kind
     if "approval" in kind and payload.get("approval_id") not in (None, ""):
         p = ctx.pending(str(payload["approval_id"])) or {}
         facts = p.get("facts") if isinstance(p.get("facts"), dict) else {}

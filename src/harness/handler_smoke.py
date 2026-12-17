@@ -61,6 +61,7 @@ async def main(samples_path: str) -> None:
         db.close()
         world = Shadow()
         ctx = Ctx(world, State(db.name, "smoke"), cfg, s.get("virtual_now") or "2026-12-18T09:00:00Z", "smoke-1")
+        ctx.kind = s["kind"]
         out = {"kind": s["kind"], "payload": s["payload"]}
         try:
             res = await asyncio.wait_for(handler.handle(s["kind"], s["payload"], ctx), timeout=90)
