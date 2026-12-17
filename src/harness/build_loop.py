@@ -229,7 +229,8 @@ interface, and the world's tool list with input schemas. Write three files:
    it names, with the world's read tools; never require a field in the payload that a read tool can supply. A
    customer message is never answered "rejected": if the ticket or member cannot be found or a read fails for
    good, hand it to a person (note + status, or an escalation tool) and return "handled".
-   Above an approval limit: request approval, ctx.save_pending(approval_id, facts, decision), return "deferred";
+   Above an approval limit: request approval, ctx.save_pending(approval_id, facts, decision) with the approval id
+   THE WORLD'S TOOL RETURNED (the approval event carries that id, not one you make up), return "deferred";
    when the approval event arrives, p = ctx.pending(approval_id) and call
    rules.decide({**p["facts"], **event_facts, "kind": kind}) so the stored amount and target come back (check
    ctx.state.put_if_absent so it happens once). Before decide, set facts["already_processed"] =

@@ -53,3 +53,48 @@ def test_smoke_flags_a_handler_that_guesses_the_text_field(tmp_path):
     (tmp_path / "handler.py").write_text((tmp_path / "handler.py").read_text().replace(
         "payload.get('message_text')", "ctx.text_of(payload)"))
     assert BuildLoop(None, None, tmp_path).handler_smoke(tmp_path, mold) == []
+
+
+def test_pick_matches_a_field_with_the_same_words():
+    member = {"member_id": "M3", "student": True, "status": "active"}
+    assert pick(member, "student_flag", "is_student") is True     # gym rehearsal 4: student was charged
+    assert pick({"medicalNote": True}, "medical_note_present") is True
+    assert pick(member, "closure_days") is None
+
+
+def test_pending_saved_under_own_key_is_found_by_the_worlds_approval_id(tmp_path):
+    import asyncio
+    from ctx import Ctx
+    from state import State
+
+    class World:
+        async def call(self, tool, **args):
+            return {"ok": True, "data": {"approval_id": "ap-1"}} if tool == "teamchat_request_approval" else {}
+
+    async def go():
+        ctx = Ctx(World(), State(str(tmp_path / "s.db"), "t"), {}, "2026-12-18", "r1")
+        ctx.save_pending("approval:G4:M4", {"amount": 125.0}, {"action": "request_approval"})
+        await ctx.call("teamchat_request_approval", channel="#b", amount=125.0)
+        ctx2 = Ctx(World(), State(str(tmp_path / "s.db"), "t"), {}, "2026-12-18", "r2")
+        assert ctx2.pending("ap-1")["facts"]["amount"] == 125.0
+        # the other order: request first, save after
+        ctx3 = Ctx(World(), State(str(tmp_path / "s.db"), "t"), {}, "2026-12-18", "r3")
+        await ctx3.call("teamchat_request_approval", channel="#b", amount=7.0)
+        ctx3.save_pending("mine", {"amount": 7.0})
+        assert ctx3.pending("ap-1")["facts"]["amount"] == 7.0
+    asyncio.run(go())
+
+
+def test_approval_event_decide_gets_the_saved_request_facts(tmp_path):
+    import types
+    from ctx import merge_pending_into_decide
+    from state import State
+    st = State(str(tmp_path / "s.db"), "t")
+    st.put("pending:ap-1", {"facts": {"member_id": "M4", "ticket_id": "G4", "decision": "x"},
+                            "decision": {"action": "request_approval", "amount": 125.0}})
+    seen = {}
+    mod = types.SimpleNamespace(decide=lambda f, c: seen.update(f) or {"action": "ok"})
+    merge_pending_into_decide(mod, st)
+    mod.decide({"kind": "approval.decided", "approval_id": "ap-1", "decision": "approved", "amount": None}, {})
+    assert seen["amount"] == 125.0 and seen["member_id"] == "M4" and seen["decision"] == "approved"
+    assert "action" not in seen

@@ -17,7 +17,6 @@ from typing import Any
 from fastapi import FastAPI
 from pydantic import BaseModel
 
-import handler
 from ctx import Ctx
 from state import State
 from worldapi import WorldAPI, WorldCallError
@@ -27,6 +26,13 @@ VERSION = os.environ.get("APP_VERSION", "dev")
 CONFIG = json.loads((HERE / "config.json").read_text()) if (HERE / "config.json").exists() else {}
 state = State(os.environ.get("APP_STATE_DB", str(HERE / "state.db")), VERSION)
 world = WorldAPI()
+try:  # approval events get the facts saved with the request (see ctx.merge_pending_into_decide)
+    import rules as _rules
+    from ctx import merge_pending_into_decide
+    merge_pending_into_decide(_rules, state)  # before handler imports it, so `from rules import decide` is wrapped too
+except ImportError:
+    pass
+import handler  # noqa: E402
 locks: dict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
 log = logging.getLogger("app")
 app = FastAPI()

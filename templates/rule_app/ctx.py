@@ -72,21 +72,81 @@ def text_of(record: Any) -> str:
     return max(words, key=len) if words else ""
 
 
+_GENERIC = {"is", "has", "flag", "present", "bool", "value", "val", "yn"}
+
+
+def _core(name: str) -> frozenset:
+    """Words of a field name without generic ones: student_flag, isStudent, student -> {student}."""
+    words = re.findall(r"[a-z]+|\d+", re.sub(r"([a-z])([A-Z])", r"\1_\2", str(name)).lower())
+    return frozenset(w for w in words if w not in _GENERIC)
+
+
 def pick(record: Any, *names: str, default: Any = None) -> Any:
-    """First field among names present (not None) in record, case-insensitive, then one level down."""
+    """First field among names present (not None) in record, case-insensitive, then one level down. If none is
+    there, a field whose name has the same words apart from generic ones (is/has/flag/present/value) counts:
+    pick(member, "student_flag") finds member["student"] (gym rehearsal 4 charged a student for that)."""
     if not isinstance(record, dict):
         return default
-    low = {str(k).lower(): v for k, v in record.items()}
-    for n in names:
-        v = low.get(n.lower())
-        if v is not None:
-            return v
-    for v in record.values():
-        if isinstance(v, dict):
-            got = pick(v, *names)
-            if got is not None:
-                return got
+    for exact in (True, False):
+        got = _pick(record, names, exact, 0)
+        if got is not None:
+            return got
     return default
+
+
+def _pick(record: dict, names, exact: bool, depth: int) -> Any:
+    if exact:
+        low = {str(k).lower(): v for k, v in record.items()}
+        for n in names:
+            v = low.get(str(n).lower())
+            if v is not None:
+                return v
+    else:
+        cores = {str(k): _core(k) for k in record}
+        for n in names:
+            c = _core(n)
+            if not c:
+                continue
+            for k, kc in cores.items():
+                if kc == c and record[k] is not None:
+                    return record[k]
+    if depth == 0:
+        for v in record.values():
+            if isinstance(v, dict):
+                got = _pick(v, names, exact, 1)
+                if got is not None:
+                    return got
+    return None
+
+
+_DECISION_ONLY = {"action", "status", "rules", "reason", "reply_text", "needs_approval", "idempotency_key"}
+_EVENT_OWN = {"kind", "now", "decision", "approval_id", "already_processed", "previous_decision", "event_id"}
+
+
+def merge_pending_into_decide(rules_mod: Any, state: State) -> None:
+    """Frame safety net for approval events: before rules.decide runs on an approval event, fields the handler
+    left out or None (amount, member, ticket, target...) are filled from the facts saved with save_pending for
+    that approval id. The event's own fields (decision, now, duplicate flags) always win. Gym rehearsal 4: the
+    handler built approval facts from the event alone, decide() saw no amount and escalated an approved refund."""
+    real = getattr(rules_mod, "decide", None)
+    if real is None or getattr(real, "_merges_pending", False):
+        return
+
+    def decide(facts: dict, config: dict) -> dict:
+        if isinstance(facts, dict) and "approval" in str(facts.get("kind", "")) and facts.get("approval_id"):
+            p = state.get(f"pending:{facts['approval_id']}")
+            if isinstance(p, dict):
+                # In place, so the handler's own facts dict (used for its tool calls after decide) has them too.
+                merged = facts
+                # the request's facts first, then what the request's decision settled (amount, target...)
+                for src in (p.get("facts"), p.get("decision")):
+                    for k, v in (src.items() if isinstance(src, dict) else ()):
+                        if k not in _EVENT_OWN and k not in _DECISION_ONLY and merged.get(k) is None:
+                            merged[k] = v
+        return real(facts, config)
+
+    decide._merges_pending = True  # type: ignore[attr-defined]
+    rules_mod.decide = decide
 
 
 class Ctx:
@@ -96,9 +156,20 @@ class Ctx:
         self.api_key = os.environ.get("LLM_API_KEY", "")
         self.model = os.environ.get("LLM_MODEL", "deepseek-flash")
         self.log: list[str] = []
+        self._last_pending: tuple[str, dict] | None = None
+        self._approval_ids: list[str] = []
 
     async def call(self, tool: str, **args: Any) -> Any:
-        return await self.world.call(tool, **args)
+        out = await self.world.call(tool, **args)
+        if "approval" in tool.lower() and re.search(r"request|ask|create|open|post|send", tool, re.I):
+            # The approval event names the id the WORLD gave; a handler that saved its pending facts under its own
+            # key would not find them again (gym rehearsal 4). Keep the facts under both ids.
+            rid = pick(out, "approval_id", "id", "request_id") if isinstance(out, dict) else None
+            if isinstance(rid, (str, int)) and str(rid):
+                self._approval_ids.append(str(rid))
+                if self._last_pending and self._last_pending[0] != str(rid):
+                    self.state.put(f"pending:{rid}", self._last_pending[1])
+        return out
 
     @staticmethod
     def key(*parts: Any) -> str:
@@ -106,7 +177,12 @@ class Ctx:
 
     def save_pending(self, approval_id: str, facts: dict, decision: dict | None = None) -> None:
         """Store what an approval is for, so the approval event can finish it (amount, member, target...)."""
-        self.state.put(f"pending:{approval_id}", {"facts": facts, "decision": decision or {}})
+        data = {"facts": facts, "decision": decision or {}}
+        self.state.put(f"pending:{approval_id}", data)
+        self._last_pending = (str(approval_id), data)
+        for rid in self._approval_ids:  # saved after the request: the world's id was already returned
+            if rid != str(approval_id):
+                self.state.put(f"pending:{rid}", data)
 
     def pending(self, approval_id: str) -> dict | None:
         return self.state.get(f"pending:{approval_id}")
