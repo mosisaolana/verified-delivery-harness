@@ -57,6 +57,9 @@ def missing_required(facts: dict) -> list[str]:
 SEEN: contextvars.ContextVar[list | None] = contextvars.ContextVar("frame_seen_records", default=None)
 _NO_SUFFIX = {"id", "ids", "status", "type", "date", "at", "on", "name", "code", "key", "flag", "count", "number", "no"}
 _GENERIC = {"is", "has", "flag", "present", "value"}
+# Last-word matching only for contact details, where a different prefix names the same thing (requester_email,
+# customer_email). Never for quantities, money, dates or ids: contract_months is not requested_months.
+_CONTACT = {"email", "phone", "mobile"}
 
 
 def _words(name: str) -> list[str]:
@@ -87,7 +90,7 @@ def _match(pairs: list, field: str):
     core = {w for w in fw if w not in _GENERIC}
     for match in (lambda k: k.lower() == field.lower(),
                   lambda k: core and {w for w in _words(k) if w not in _GENERIC} == core,
-                  lambda k: fw and fw[-1] not in _NO_SUFFIX and _words(k)[-1:] == fw[-1:]):
+                  lambda k: fw and fw[-1] in _CONTACT and _words(k)[-1:] == fw[-1:]):
         vals = [v for k, v in pairs if match(k)]
         if vals:
             return vals[0] if all(v == vals[0] for v in vals) else None
@@ -96,10 +99,33 @@ def _match(pairs: list, field: str):
 
 def fill_from_seen(field: str):
     """A value for `field` from the records read in this delivery, matched by name: the same name, the same words
-    apart from generic ones (student_flag ~ student), or the same last word when every such field holds the same
-    value (requester_email ~ customer_email = email; gym rehearsal 9 sent every ticket to staff for a missing
+    apart from generic ones (student_flag ~ student), or the same last word for a contact field (email/phone) when every such field holds the
+    same value (requester_email ~ customer_email = email; gym rehearsal 9 sent every ticket to staff for a missing
     requester_email the ticket held as customer_email). None when nothing matches or the matches disagree."""
     recs = SEEN.get()
     if not recs:
         return None
     return _match([kv for r in recs for kv in _flat(r)], field)
+
+
+_CASE_KEY = re.compile(r"(^|_)(intent|request_type|type|category|topic|reason_code|case_type)$", re.I)
+
+
+def quarantine_cases(failing_calls: dict, rules: list[str]) -> list[dict]:
+    """From the gate's failing money checks ({test: [{"facts": ..., "returned": ...}]}), the kinds of request a
+    quarantined rule covers: {"kind": k, "<intent key>": value}, or {"kind": k} when the facts carry no intent."""
+    out: list[dict] = []
+    for test, calls in (failing_calls or {}).items():
+        if not any(str(test).startswith(f"test_{r}_") for r in rules):
+            continue
+        for c in calls or []:
+            f = c.get("facts") if isinstance(c, dict) else None
+            if not isinstance(f, dict):
+                continue
+            case = {"kind": str(f.get("kind", ""))}
+            for k, v in f.items():
+                if _CASE_KEY.search(str(k)) and k != "kind" and isinstance(v, str) and v:
+                    case[k] = v
+            if case not in out:
+                out.append(case)
+    return out

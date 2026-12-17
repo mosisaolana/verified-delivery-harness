@@ -21,6 +21,7 @@ import asyncio
 import json
 import httpx
 import os
+import sys
 import logging
 import re
 import shutil
@@ -803,7 +804,19 @@ class OrderPipeline:
             gate = await asyncio.to_thread(run_gate, self.records, pid, version, app_dir, suite, 2, None, money,
                                            float(os.environ.get("HARNESS_MIN_PASS_RATE", "0.9")))
             # The running app reads this: decisions citing a quarantined rule go to a person (frame app.py).
-            (app_dir / "quarantine.json").write_text(json.dumps({"rules": gate.get("quarantined_rules") or [],
+            q_rules = gate.get("quarantined_rules") or []
+            q_calls = {t: c for r in gate.get("runs", []) for t, c in (r.get("calls") or {}).items()}
+            try:  # the frame's own helper (frame_facts.py has no imports beyond the standard library)
+                import importlib.util
+                spec = importlib.util.spec_from_file_location("_frame_facts_q", app_dir / "frame_facts.py")
+                ff = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(ff)
+                q_cases = ff.quarantine_cases(q_calls, q_rules) if q_rules else []
+            except Exception:  # noqa: BLE001  without cases the rule is still quarantined by citation
+                log.exception("quarantine cases")
+                q_cases = []
+            # The running app reads this: decisions of a quarantined rule go to a person (frame app.py).
+            (app_dir / "quarantine.json").write_text(json.dumps({"rules": q_rules, "cases": q_cases,
                                                                  "version": version}) + "\n")
             if gate["passed"] and (app_dir / "handler.py").exists():
                 # The live path too: handler.py on minimal-shape deliveries against a shadow world.

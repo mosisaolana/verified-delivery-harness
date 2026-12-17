@@ -787,7 +787,8 @@ class BuildLoop:
             return [f"handler smoke produced no result: {(p.stderr or p.stdout)[-600:]}"]
         for l in lines:
             r = json.loads(l)
-            customer = not ("approval" in r["kind"] or r["kind"].startswith("schedule"))
+            customer = bool(re.search(r"ticket|message|email|chat|request|case|inquiry|enquiry|complaint|contact",
+                                      r["kind"], re.I)) and "approval" not in r["kind"]
             if r.get("status") == "error":
                 problems.append(f"{r['kind']} {json.dumps(r['payload'])}: handler raised {r.get('error')} "
                                 f"{r.get('trace', '')[-300:]}")

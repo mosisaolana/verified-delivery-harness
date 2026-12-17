@@ -10,6 +10,7 @@ import asyncio
 import json
 import logging
 import os
+import re
 from collections import defaultdict
 from pathlib import Path
 from typing import Any
@@ -33,10 +34,42 @@ try:  # approval events get the facts saved with the request (see ctx.merge_pend
     merge_pending_into_decide(_rules, state)  # before handler imports it, so `from rules import decide` is wrapped too
     from ctx import quarantine_decide
     _q = json.loads((HERE / "quarantine.json").read_text()) if (HERE / "quarantine.json").exists() else {}
-    quarantine_decide(_rules, _q.get("rules") or [])
+    quarantine_decide(_rules, _q.get("rules") or [], _q.get("cases") or [])
 except ImportError:
     pass
 import handler  # noqa: E402
+
+# Customer messages (the frame's safety net applies to them): the same kinds the build's smoke deliveries use.
+CUSTOMER_KIND = re.compile(r"ticket|message|email|chat|request|case|inquiry|enquiry|complaint|contact", re.I)
+_ID_KEYS = ("ticket_id", "message_id", "email_id", "chat_id", "case_id", "request_id", "conversation_id", "id")
+
+
+def _delivery_key(kind: str, payload: dict, request_id: str) -> str:
+    """What one customer message is: its own id (ticket/message/email...), else the delivery's request id. The
+    safety net's markers use it, so one message's action never hides another message's lack of one."""
+    for k in _ID_KEYS:
+        if payload.get(k) not in (None, ""):
+            return f"{kind}:{k}:{payload[k]}"
+    for k, v in payload.items():
+        if str(k).endswith("_id") and v not in (None, "") and not isinstance(v, (dict, list)):
+            return f"{kind}:{k}:{v}"
+    return f"{kind}:request:{request_id}"
+
+
+def _transient(e: BaseException) -> bool:
+    """A world/transport outage (connection, timeout, MCP task group), not a bug in the handler: retry later."""
+    seen = 0
+    while e is not None and seen < 6:
+        if isinstance(e, (WorldCallError, OSError, TimeoutError, asyncio.TimeoutError, ConnectionError)):
+            return True
+        mod = type(e).__module__ or ""
+        if mod.startswith(("httpx", "httpcore", "anyio", "mcp")) or type(e).__name__ in ("ExceptionGroup",
+                                                                                          "BaseExceptionGroup"):
+            subs = getattr(e, "exceptions", None)
+            return True if subs is None else any(_transient(x) for x in subs)
+        e = e.__cause__ or e.__context__
+        seen += 1
+    return False
 locks: dict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
 log = logging.getLogger("app")
 app = FastAPI()
@@ -69,7 +102,8 @@ async def deliver(d: Delivery):
     entity = str(handler.entity_of(d.kind or "", payload) if hasattr(handler, "entity_of") else d.request_id)
     ctx = Ctx(world, state, CONFIG, d.virtual_now, d.request_id)
     kind = d.kind or ""
-    customer = not ("approval" in kind or kind.startswith("schedule"))
+    customer = bool(CUSTOMER_KIND.search(kind)) and "approval" not in kind
+    dkey = _delivery_key(kind, payload, d.request_id)
     async with locks[entity]:
         try:
             res = await handler.handle(kind, payload, ctx)
@@ -77,7 +111,26 @@ async def deliver(d: Delivery):
             log.exception("service error")
             return {"status": "deferred", "summary": f"service error, will retry: {str(e)[:200]}"}
         except (Exception, RuleQuarantined) as e:  # noqa: BLE001  a crash or quarantined rule must not drop a message
+            if not isinstance(e, RuleQuarantined) and _transient(e):
+                log.exception("world unreachable")
+                return {"status": "deferred", "summary": f"world unreachable, will retry: {str(e)[:200]}"}
             log.exception("handler stopped")
+            if isinstance(e, RuleQuarantined) and "approval" in kind:
+                # an approval for a quarantined rule: a person decides; hand over the request it belongs to
+                p = ctx.pending(str(payload.get("approval_id", ""))) or {}
+                target = {**(p.get("facts") or {}), **payload}
+                try:
+                    done = await hand_to_person(ctx, kind, target, f"Approval {payload.get('approval_id')} was "
+                                                f"decided, but {e}. A team member needs to finish it.",
+                                                _delivery_key("approval", target, d.request_id))
+                except Exception as e2:  # noqa: BLE001
+                    log.exception("hand-over failed")
+                    return {"status": "deferred", "summary": f"hand-over failed, will retry: {str(e2)[:200]}"}
+                out = {"status": "handled", "summary": f"{e} -> " + ("handed to a person (" + "; ".join(done) + ")"
+                                                                       if done else "NOT handed over: no tool")}
+                if event_id:
+                    state.record_event(str(event_id), out)
+                return out
             if not customer:
                 raise
             res = {"status": "handled", "summary": f"{type(e).__name__}: {str(e)[:200]}"}
@@ -87,18 +140,19 @@ async def deliver(d: Delivery):
         if not isinstance(res, dict):
             res = {"status": "handled", "summary": str(res)[:500]}
         if ctx.writes and not crashed:
-            state.put(f"acted:{entity}", True)
+            state.put(f"acted:{dkey}", True)
         if customer and (crashed or (not ctx.writes and res.get("status") != "deferred"
-                                     and state.get(f"acted:{entity}") is None)):
+                                     and state.get(f"acted:{dkey}") is None)):
             # Safety net (gym rehearsal 6): the handler finished a customer message without doing anything in the
             # world (it wanted a field the delivery does not carry). Hand it to a person instead of dropping it.
             reason = ("The app could not handle this request automatically (" + str(res.get("summary", ""))[:200] +
                       "); a team member needs to read and decide it.")
             try:
-                done = await hand_to_person(ctx, kind, payload, reason, entity)
-            except Exception as e:  # noqa: BLE001
+                done = await hand_to_person(ctx, kind, payload, reason, dkey)
+            except Exception as e:  # noqa: BLE001  not handed over: let the delivery come again (event not recorded)
                 log.exception("hand-over failed")
-                done = [f"hand-over failed: {e}"[:200]]
+                return {"status": "deferred", "summary": f"{res.get('summary', '')}; hand-over to a person failed, "
+                                                         f"will retry: {str(e)[:200]}"}
             if done:
                 res = {"status": "handled", "summary": f"{res.get('summary', '')} -> handed to a person "
                                                        f"({'; '.join(done)})"}

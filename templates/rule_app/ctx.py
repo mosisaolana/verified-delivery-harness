@@ -44,6 +44,8 @@ INSTRUCTION = re.compile(r"(ignore (all|any|previous|the above)|system prompt|yo
 
 TEXT_KEYS = ("body", "text", "message", "message_text", "customer_message", "description", "content", "comment",
              "details", "question", "request_text", "note", "msg")
+_CONTAINER = re.compile(r"message|thread|comment|conversation|ticket|case|request|email|chat|data|response|result|"
+                        r"payload|body|content|item", re.I)
 _NOT_TEXT = re.compile(r"^\S+@\S+$|^\d{4}-\d{2}-\d{2}|^[\w.:-]+$")
 
 
@@ -59,16 +61,21 @@ def text_of(record: Any) -> str:
         return ""
     low = {str(k).lower(): v for k, v in record.items()}
     found = [low[k] for k in TEXT_KEYS if isinstance(low.get(k), str) and low[k].strip()]
+    subj = low.get("subject") or low.get("title") or low.get("summary")
     if found:
-        subj = low.get("subject") or low.get("title")
         main = found[0]
         return f"{subj}\n{main}" if isinstance(subj, str) and subj.strip() and subj not in main else main
-    for v in record.values():  # an envelope or a list of messages
-        if isinstance(v, (dict, list)):
-            t = text_of(v)
-            if t:
-                return t
-    words = [v for v in record.values() if isinstance(v, str) and " " in v.strip() and not _NOT_TEXT.match(v.strip())]
+    if isinstance(subj, str) and len(subj.split()) >= 3:  # the record's own one-line text before nested records
+        return subj
+    nested = [(str(k).lower(), v) for k, v in record.items() if isinstance(v, (dict, list))]
+    # message containers and envelopes first, other nested records (member, customer...) last
+    nested.sort(key=lambda kv: 0 if _CONTAINER.search(kv[0]) else 1)
+    for _, v in nested:
+        t = text_of(v)
+        if t:
+            return t
+    words = [v for v in record.values() if isinstance(v, str) and len(v.split()) >= 3
+             and not _NOT_TEXT.match(v.strip())]
     return max(words, key=len) if words else ""
 
 
@@ -144,8 +151,6 @@ def merge_pending_into_decide(rules_mod: Any, state: State) -> None:
         return
 
     def decide(facts: dict, config: dict) -> dict:
-        if isinstance(facts, dict):
-            numbers_in_facts(facts)
         if isinstance(facts, dict) and "approval" in str(facts.get("kind", "")) and facts.get("approval_id"):
             p = state.get(f"pending:{facts['approval_id']}")
             if isinstance(p, dict):
@@ -156,7 +161,8 @@ def merge_pending_into_decide(rules_mod: Any, state: State) -> None:
                     for k, v in (src.items() if isinstance(src, dict) else ()):
                         if k not in _EVENT_OWN and k not in _DECISION_ONLY and merged.get(k) is None:
                             merged[k] = v
-        return real(facts, config)
+        # decide() gets numbers for numeric-text quantities; the handler's own dict keeps its text
+        return real(numbers_in_facts(dict(facts)) if isinstance(facts, dict) else facts, config)
 
     decide._merges_pending = True  # type: ignore[attr-defined]
     rules_mod.decide = decide
@@ -215,11 +221,17 @@ def _as_number(val: Any) -> Any:
     return None
 
 
+_QUANTITY_KEY = re.compile(r"(^|_)(months?|days?|weeks?|years?|nights?|hours?|minutes?|amount|amounts|fee|fees|"
+                           r"count|qty|quantity|total|price|cost|cents|percent|rate|balance|limit|units?|items?)"
+                           r"(_|$)", re.I)
+
+
 def numbers_in_facts(facts: dict) -> dict:
-    """Facts whose value is a numeric string ("2", "25") become numbers before rules.decide sees them (gym
-    rehearsal 10: requested_months "2" + 2 crashed the freeze rule). Ids, codes, dates and contacts stay text."""
+    """Quantity facts (months, days, amount, fee, count...) whose value is numeric text ("2", "25") become numbers
+    (gym rehearsal 10: requested_months "2" + 2 crashed the freeze rule). Ids, codes, card digits, membership
+    numbers and anything else keep their text."""
     for k, v in list(facts.items()):
-        if isinstance(v, str) and _NUM.match(v) and not _NOT_NUMBER_KEY.search(str(k)):
+        if isinstance(v, str) and _NUM.match(v) and _QUANTITY_KEY.search(str(k)) and not _NOT_NUMBER_KEY.search(str(k)):
             facts[k] = _as_number(v)
     return facts
 
@@ -250,29 +262,45 @@ class RuleQuarantined(BaseException):
     A BaseException so a handler's own `except Exception` cannot swallow it and act anyway."""
 
 
-_TO_PERSON = re.compile(r"escalat|staff|person|human|hand_?over|hand_?off|pass_to|manual|review|ask|request_info|"
-                        r"duplicate|no_?op|ignore", re.I)
+_TO_PERSON = re.compile(r"^(escalat\w*|hand_?over|hand_?off|handover|pass_to_\w+|route_to_\w+|to_(staff|person|human)|"
+                        r"ask(_\w+)?|request_info|need_info|duplicate\w*|no_?op|ignore\w*|no_action|acknowledge\w*)$|"
+                        r"(^|_)(staff|person|human|manual_review)($|_)", re.I)
+_MOVES_MONEY = re.compile(r"refund|charge|credit|pay|fee|bill|invoice|cancel|freeze", re.I)
 
 
-def quarantine_decide(rules_mod: Any, rule_ids: list[str]) -> None:
-    """Wrap rules.decide: a decision for a customer message that cites a quarantined rule and is not already a
-    hand-over raises RuleQuarantined (app.py hands the message to a person). Approval events and scheduled jobs
-    are not touched (they finish what a person or an earlier decision started)."""
+from frame_facts import quarantine_cases  # noqa: E402,F401  (re-exported for the harness and tests)
+
+
+def _matches_quarantined_case(facts: Any, cases: list[dict]) -> bool:
+    if not isinstance(facts, dict) or not cases:
+        return False
+    return any(all(str(facts.get(k, "")) == str(v) for k, v in c.items()) for c in cases)
+
+
+def quarantine_decide(rules_mod: Any, rule_ids: list[str], cases: list[dict] | None = None) -> None:
+    """Wrap rules.decide so a quarantined rule never decides alone. A decision raises RuleQuarantined (app.py
+    hands the request to a person) when it cites a quarantined rule, or when its request is of a kind the
+    rule's failing checks covered (same kind and intent: a rule that was never applied is not cited), unless
+    the decision is already a hand-over that moves nothing. Approval events too: an approval for a quarantined
+    rule goes to a person instead of paying. Scheduled jobs are left alone."""
     real = getattr(rules_mod, "decide", None)
     q = {str(r) for r in rule_ids or []}
+    cases = list(cases or [])
     if real is None or not q:
         return
 
     def decide(facts: dict, config: dict) -> dict:
         out = real(facts, config)
         kind = str((facts or {}).get("kind", "")) if isinstance(facts, dict) else ""
-        if "approval" in kind or kind.startswith("schedule") or not isinstance(out, dict):
+        if kind.startswith("schedule") or not isinstance(out, dict):
             return out
         cited = {str(r) for r in (out.get("rules") or [])} if isinstance(out.get("rules"), list) else set()
         hit = sorted(cited & q)
-        if hit and not _TO_PERSON.search(str(out.get("action", ""))):
-            raise RuleQuarantined(f"rule {', '.join(hit)} is quarantined in this release (its checks failed); "
-                                  f"the decision {out.get('action')} is left to a person")
+        act = str(out.get("action", ""))
+        if (hit or _matches_quarantined_case(facts, cases)) and \
+                (_MOVES_MONEY.search(act) or not _TO_PERSON.search(act)):
+            raise RuleQuarantined(f"rule {', '.join(hit or sorted(q))} is quarantined in this release (its checks "
+                                  f"failed); the decision {act} is left to a person")
         return out
 
     decide._merges_pending = getattr(real, "_merges_pending", False)  # type: ignore[attr-defined]
@@ -297,9 +325,9 @@ class Ctx:
             pass
 
     async def call(self, tool: str, **args: Any) -> Any:
-        if not READ_TOOL.search(tool):
-            self.writes += 1
         out = await self.world.call(tool, **args)
+        if not READ_TOOL.search(tool):
+            self.writes += 1  # counted only once the world accepted it (a swallowed failure is no action)
         if READ_TOOL.search(tool) and isinstance(out, (dict, list)):
             out = as_record(out)
             self.seen.append(out)
@@ -411,7 +439,9 @@ class Ctx:
             except Exception as e:  # noqa: BLE001
                 self.log.append(f"model read failed: {e}")
         for k, v in fields.items():  # a model that answered "other" for a value the message plainly names
-            if isinstance(v, list) and (out.get(k) is None or _is_other(out.get(k))):
+            # only when the model gave no usable answer (no model, failed call, invalid value); an explicit
+            # "other" stands, because words ignore negation ("I do not want to cancel")
+            if isinstance(v, list) and out.get(k) is None:
                 guess = _value_by_words(text, v)
                 if guess is not None:
                     self.log.append(f"read {k}: model said {out.get(k)!r}, the words name {guess!r}")

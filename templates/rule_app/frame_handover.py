@@ -79,7 +79,7 @@ async def hand_to_person(ctx, kind: str, payload: dict, reason: str, entity: str
     """Run the hand-over plan once per entity. Returns the steps done ([] when the world offers none)."""
     key = ctx.key("frame-handover", entity)
     if ctx.state.get(f"done:{key}") is not None:
-        return ["already handed over"]
+        return ["already handed to a person by an earlier delivery of this same message"]
     await ctx.world.load_schemas()
     done = []
     for tool, step in handover_plan(ctx.world.schemas):

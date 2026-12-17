@@ -305,3 +305,109 @@ def test_numeric_text_facts_become_numbers_for_decide(tmp_path):
     merge_pending_into_decide(mod, State(str(tmp_path / "s.db"), "t"))
     mod.decide({"kind": "ticket.created", "requested_months": "2", "ticket_id": "123", "now": "2026-12-18"}, {})
     assert seen["requested_months"] == 2 and seen["ticket_id"] == "123" and seen["now"] == "2026-12-18"
+
+
+def _app_run(tmp_path, rules_src, handler_src, deliveries, quarantine=None, world_fail=()):
+    import json as _j
+    import shutil
+    import subprocess
+    for f in FRAME.iterdir():
+        if f.is_file():
+            shutil.copy(f, tmp_path / f.name)
+    (tmp_path / "config.json").write_text("{}")
+    if quarantine:
+        (tmp_path / "quarantine.json").write_text(_j.dumps(quarantine))
+    (tmp_path / "rules.py").write_text(rules_src)
+    (tmp_path / "handler.py").write_text(handler_src)
+    script = f'''
+import asyncio, json, httpx
+import app
+calls = []
+FAIL = {list(world_fail)!r}
+class W:
+    schemas = {{"helpdesk_note": {{"properties": {{"ticket_id": {{}}, "body": {{}}}}, "required": ["ticket_id", "body"]}},
+               "helpdesk_set_status": {{"properties": {{"ticket_id": {{}}, "status": {{}}}}, "required": ["ticket_id", "status"]}}}}
+    async def load_schemas(self): pass
+    async def call(self, tool, **a):
+        if tool in FAIL:
+            raise httpx.ConnectError("world down")
+        calls.append([tool, a.get("ticket_id")]); return {{"ok": True}}
+app.world = W()
+async def go():
+    out = []
+    for i, (k, p) in enumerate({deliveries!r}):
+        out.append(await app.deliver(app.Delivery(request_id=f"r{{i}}", kind=k, payload=p)))
+    print(json.dumps({{"calls": calls, "out": out}}))
+asyncio.run(go())
+'''
+    p = subprocess.run([sys.executable, "-c", script], cwd=tmp_path, capture_output=True, text=True, timeout=60,
+                       env={**__import__("os").environ, "APP_STATE_DB": str(tmp_path / "s.db"), "WORLD_MCP_URL": ""})
+    assert p.stdout.strip(), p.stderr[-2000:]
+    return _j.loads(p.stdout.strip().splitlines()[-1])
+
+
+def test_hunt_safety_net_edges(tmp_path):
+    """Error hunt 2026-12-17: per-message markers, failed writes, outages, failed hand-overs, non-message kinds."""
+    handler = (
+        "def entity_of(kind, payload):\n    return kind\n\n"   # a coarse entity, as many builders write
+        "async def handle(kind, payload, ctx):\n"
+        "    if payload.get('act'):\n"
+        "        await ctx.call('helpdesk_reply', ticket_id=payload['ticket_id'], body='hi')\n"
+        "        return {'status': 'handled', 'summary': 'replied'}\n"
+        "    if payload.get('swallow'):\n"
+        "        try:\n            await ctx.call('helpdesk_reply', ticket_id=payload['ticket_id'], body='x')\n"
+        "        except Exception:\n            pass\n"
+        "    if payload.get('fetch'):\n        await ctx.call('helpdesk_get_ticket', ticket_id=payload['ticket_id'])\n"
+        "    return {'status': 'handled', 'summary': 'nothing'}\n")
+    res = _app_run(tmp_path, "def decide(f, c):\n    return {}\n", handler, [
+        ("ticket.created", {"ticket_id": "T1", "act": 1}),
+        ("ticket.created", {"ticket_id": "T2"}),                    # another message, same coarse entity
+        ("payment.succeeded", {"payment_id": "P1"}),               # not a customer message: left alone
+    ])
+    assert ["helpdesk_note", "T2"] in res["calls"], res
+    assert not [c for c in res["calls"] if c[1] == "P1" or c[1] is None], res
+    res = _app_run(tmp_path, "def decide(f, c):\n    return {}\n", handler,
+                   [("ticket.created", {"ticket_id": "T3", "swallow": 1})], world_fail=("helpdesk_reply",))
+    assert ["helpdesk_note", "T3"] in res["calls"], res                       # a failed write is no action
+    res = _app_run(tmp_path, "def decide(f, c):\n    return {}\n", handler,
+                   [("ticket.created", {"ticket_id": "T4", "fetch": 1})], world_fail=("helpdesk_get_ticket",))
+    assert res["out"][0]["status"] == "deferred" and not res["calls"], res    # outage: retry later, no hand-over
+    res = _app_run(tmp_path, "def decide(f, c):\n    return {}\n", handler,
+                   [("ticket.created", {"ticket_id": "T5"})], world_fail=("helpdesk_note", "helpdesk_set_status"))
+    assert res["out"][0]["status"] == "deferred", res                         # hand-over failed: not "handled"
+
+
+def test_quarantine_covers_uncited_cases_and_approvals(tmp_path):
+    rules_src = ("def decide(f, c):\n"
+                 "    if f.get('kind') == 'approval.decided':\n"
+                 "        return {'action': 'apply_refund', 'amount': 125.0, 'rules': ['R4']}\n"
+                 "    if f.get('intent') == 'freeze':\n        return {'action': 'apply_freeze', 'amount': 20.0, 'rules': ['R2']}\n"
+                 "    return {'action': 'refund_personal_training', 'amount': 5.0, 'rules': ['R4']}\n")
+    handler = ("import rules\n\ndef entity_of(kind, payload):\n    return 'e'\n\n"
+               "async def handle(kind, payload, ctx):\n"
+               "    d = rules.decide({'kind': kind, 'intent': payload.get('intent'), 'approval_id': payload.get('approval_id')}, {})\n"
+               "    await ctx.call('billing_' + d['action'], ticket_id=payload.get('ticket_id'))\n"
+               "    return {'status': 'handled', 'summary': d['action']}\n")
+    q = {"rules": ["R4", "R7"], "cases": [{"kind": "ticket.created", "intent": "freeze"}]}
+    res = _app_run(tmp_path, rules_src, handler, [
+        ("ticket.created", {"ticket_id": "F1", "intent": "freeze"}),        # R7 never cited, same kind of request
+        ("ticket.created", {"ticket_id": "X1", "intent": "other"}),         # cites R4: "personal" is no hand-over
+        ("approval.decided", {"approval_id": "ap-1", "decision": "approved", "ticket_id": "G4"}),
+    ], quarantine=q)
+    assert not [c for c in res["calls"] if c[0].startswith("billing_")], res
+    assert {"F1", "X1", "G4"} <= {c[1] for c in res["calls"] if c[0] == "helpdesk_note"}, res
+
+
+def test_hunt_matching_and_labels():
+    import frame_facts
+    from ctx import as_record, text_of, _value_by_words
+    r = as_record({"contract_months": 12, "amount": 50.0, "customer_email": "a@x.com"})
+    assert r.get("requested_months") is None and r.get("previous_refund_amount", 0) == 0
+    assert r.get("requester_email") == "a@x.com"
+    assert text_of({"ticket_id": "T1", "summary": "I was charged twice this month",
+                    "member": {"name": "Ana Ruiz"}}) == "I was charged twice this month"
+    assert text_of({"id": "T1", "member": {"name": "Ana Ruiz"}, "messages": [{"body": "freeze me please"}]}) \
+        == "freeze me please"
+    assert frame_facts.quarantine_cases({"test_R6_x": [{"facts": {"kind": "t", "intent": "freeze", "n": 1}}],
+                                         "test_R5_y": [{"facts": {"kind": "t", "intent": "cancel"}}]}, ["R6"]) \
+        == [{"kind": "t", "intent": "freeze"}]
