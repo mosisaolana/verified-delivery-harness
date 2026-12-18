@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import logging
 import os
 from typing import Any
@@ -60,6 +61,31 @@ def _obj(result: Any) -> Any:
     return out[0] if len(out) == 1 else (out or None)
 
 
+_FAILED = re.compile(r"error|fail|reject|refus|denied|invalid|conflict|not.?found|forbidden|^[45]\d\d$", re.I)
+
+
+def unwrap(obj: Any) -> Any:
+    """Peel the live Sim Hours envelopes off a world answer.
+
+    Larkspur graded run 1: the live world answers {"ok", "data", "error", "grade"} around {"status", "replayed",
+    "response", "tool"} around the record ({"order": {...}}). The gym's fake world answered plain records, so the
+    generated handler looked for "customer" two levels too high and asked every customer for their id. Same peel as
+    the Halden template (proven live in Halden run 2). A refused call ("ok": false, or a failed status) raises.
+    """
+    for _ in range(3):
+        if isinstance(obj, dict) and "ok" in obj and ("data" in obj or "error" in obj):
+            if obj.get("ok") is False:
+                raise WorldCallError(json.dumps(obj.get("error") or obj, default=str))
+            obj = obj.get("data")
+        elif isinstance(obj, dict) and "response" in obj and "status" in obj:
+            if _FAILED.search(str(obj.get("status"))):  # only a status that says it failed; unknown words peel
+                raise WorldCallError(json.dumps(obj.get("error") or obj, default=str))
+            obj = obj.get("response")
+        else:
+            break
+    return obj
+
+
 def fit_args(schema: dict[str, Any] | None, wanted: dict[str, Any]) -> dict[str, Any]:
     """Map our argument names onto the tool's declared property names."""
     if not schema or not schema.get("properties"):
@@ -103,7 +129,7 @@ class WorldAPI:
         obj = _obj(res)
         if getattr(res, "isError", False):
             raise WorldCallError(json.dumps(obj) if not isinstance(obj, str) else obj)
-        return obj
+        return unwrap(obj)
 
     async def load_schemas(self) -> None:
         if not self.enabled or self.schemas:

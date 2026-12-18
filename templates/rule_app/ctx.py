@@ -51,6 +51,16 @@ _CONTAINER = re.compile(r"message|thread|comment|conversation|ticket|case|reques
 _NOT_TEXT = re.compile(r"^\S+@\S+$|^\d{4}-\d{2}-\d{2}|^[\w.:-]+$")
 
 
+class Text(str):
+    """A str that can also be awaited. Larkspur graded run 1: the handler wrote `await ctx.text_of(ticket)`, the
+    TypeError was swallowed by its own try, and no customer message was ever read (every intent "other")."""
+
+    def __await__(self):
+        async def _value():
+            return str(self)
+        return _value().__await__()
+
+
 def text_of(record: Any) -> str:
     """The customer's free text in a record, whatever the field is called. Known names first (subject and body
     are joined), then any nested record (ticket, data, response, messages list), then the longest string
@@ -605,7 +615,7 @@ class Ctx:
         t = text_of(record)
         if t and len(t.split()) >= 3 and self._message is None:
             self._message = t  # the customer's message: the text the frame reads the extra facts from
-        return t
+        return Text(t)
 
     @staticmethod
     def pick(record: Any, *names: str, default: Any = None) -> Any:

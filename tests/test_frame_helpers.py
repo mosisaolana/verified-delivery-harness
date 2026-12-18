@@ -1,5 +1,6 @@
 """Frame helpers added after gym rehearsal 3 (2026-12-17): text_of / pick for unknown record shapes, and
 on_or_after for change orders (date vs timestamp)."""
+import pytest
 import sys
 from pathlib import Path
 
@@ -884,3 +885,35 @@ async def handle(kind, payload, ctx):
     finally:
         sys.path.remove(str(FRAME))
     assert not F._TARGET.search("payee") and not F._TARGET.search("recipient") and F._TARGET.search("refund_target")
+
+
+def test_world_answers_are_unwrapped_from_the_live_envelope():
+    """Larkspur graded run 1: every ticket asked the customer for their id because the order record sat inside
+    {"ok", "data": {"status", "response": {"order": ...}}} and pick() looked only one level down."""
+    import worldapi
+    from ctx import as_record, pick
+    live = {"ok": True, "data": {"status": "ok", "replayed": False, "tool": "orders_get",
+                                 "response": {"order": {"id": "LRO-1", "customer": "cust-7", "total": 4200}}},
+            "error": None, "grade": None}
+    rec = as_record(worldapi.unwrap(live))
+    assert pick(rec, "customer_id", "customer", "member_id") == "cust-7"
+    assert worldapi.unwrap({"ok": True}) == {"ok": True}  # a plain write answer is left alone
+    assert worldapi.unwrap({"id": "LR-1", "status": "open"}) == {"id": "LR-1", "status": "open"}  # a record too
+    assert worldapi.unwrap({"ok": True, "data": {"status": "queued", "response": {"x": 1}}}) == {"x": 1}
+    for refused in ({"ok": False, "data": None, "error": {"code": "not_found"}},
+                    {"ok": True, "data": {"status": "rejected", "response": None}}):
+        with pytest.raises(worldapi.WorldCallError):
+            worldapi.unwrap(refused)
+
+
+def test_ctx_text_of_works_with_and_without_await():
+    """Larkspur graded run 1: `await ctx.text_of(ticket)` raised TypeError inside the handler's own try."""
+    import asyncio
+    from ctx import Text
+    t = Text("please skip my box")
+    assert t == "please skip my box" and t.split()[1] == "skip"
+    assert asyncio.run(_await(t)) == "please skip my box"
+
+
+async def _await(x):
+    return await x

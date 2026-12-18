@@ -101,7 +101,7 @@ async def run(world_name: str) -> None:
     script = {"gym": "fake_gym_world.py", "halden": "fake_halden_world.py"}[world_name]
     work.mkdir(parents=True, exist_ok=True)
     logf = open(work / "processes.log", "ab")  # keep the console readable; server logs go here
-    world = subprocess.Popen([sys.executable, str(ROOT / "scripts" / script)], env={**os.environ, "PORT": str(wp)},
+    world = subprocess.Popen([sys.executable, str(ROOT / "scripts" / script)], env={"FAKE_LIVE_SHAPE": "1", **os.environ, "PORT": str(wp)},
                              stdout=logf, stderr=subprocess.STDOUT)
     env = {**os.environ, "HARNESS_SECRET": SECRET, "PORT": str(hp), "HARNESS_WORKDIR": str(work / "w"),
            "HARNESS_RECORDS_DIR": str(work / "records"), "PYTHONPATH": str(ROOT / "src")}
