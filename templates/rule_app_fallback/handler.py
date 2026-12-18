@@ -89,6 +89,11 @@ async def handle(kind: str, payload: dict, ctx) -> dict:
     if ctx.state.get(f"done:{key}") is not None:  # the frame's per-entity lock makes check-then-mark safe
         return {"status": "handled", "summary": f"safe fallback: {entity} already handed to a person"}
     await ctx.world.load_schemas()
+    if ctx.world.enabled and not ctx.world.schemas:
+        # Larkspur run 2: Sim Hours answered 502 while the app listed the world's tools, and the fallback rejected
+        # the first tickets as "no hand-over tool". An unreadable tool list is an outage: defer, retry later.
+        from worldapi import WorldCallError
+        raise WorldCallError("world tools unavailable (could not list them); retry later")
     done = []
     for tool, step in handover_plan(ctx.world.schemas):
         args = _args(ctx.world.schemas.get(tool), payload, REASON, key, step)

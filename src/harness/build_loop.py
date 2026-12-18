@@ -846,6 +846,7 @@ class BuildLoop:
 CONFTEST = '''"""Load the product's rules from PRODUCT_DIR (set by the gate). Written by the harness, not the examiner."""
 import importlib.util
 import json
+import re
 import os
 import sys
 from pathlib import Path
@@ -869,6 +870,7 @@ except ImportError:  # a product built before the helpers existed
     sys.path.append(r"@FRAME_DIR@")
     import frame_dates as dates  # noqa: F401
 _LOG = os.environ.get("DECIDE_LOG")
+_MONEYISH = re.compile(r"refund|credit|charge|fee|pay|bill|freeze|cancel|waive|compensat", re.I)
 
 
 def decide(facts, config):
@@ -886,8 +888,10 @@ def decide(facts, config):
                 f.write(json.dumps({"test": test, "facts": facts,
                                     "returned": {"raised": f"{type(e).__name__}: {e}", "at": where}}, default=str) + "\\n")
         raise
-    if isinstance(out, dict) and out.get("amount") is None and str(out.get("action", "")).startswith("apply_"):
-        out = {**out, "amount": 0.0}  # frame convention: a money action that charges nothing has amount 0.0
+    if isinstance(out, dict) and out.get("amount") is None and _MONEYISH.search(str(out.get("action", ""))):
+        # frame convention: a money action that charges nothing has amount 0.0. Only money-ish actions: Larkspur
+        # run 2's gate refused v1 on 9 checks asserting amount is None for apply_change (a skip moves no money).
+        out = {**out, "amount": 0.0}
     if _ALIAS and isinstance(out, dict) and isinstance(out.get("rules"), list):
         cited = set(out["rules"])
         extra = [a for a, b in _ALIAS.items() if (b in cited or a in cited) and a not in cited] + \

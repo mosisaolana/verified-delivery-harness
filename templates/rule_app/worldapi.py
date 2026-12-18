@@ -134,11 +134,14 @@ class WorldAPI:
     async def load_schemas(self) -> None:
         if not self.enabled or self.schemas:
             return
-        try:
-            tl = await self._raw("", None, list_only=True)
-            self.schemas = {t.name: t.inputSchema for t in tl.tools}
-        except Exception:  # noqa: BLE001
-            log.exception("could not list world tools")
+        for i in range(3):  # Larkspur run 2: Sim Hours 502s while listing; empty schemas break argument fitting
+            try:
+                tl = await self._raw("", None, list_only=True)
+                self.schemas = {t.name: t.inputSchema for t in tl.tools}
+                return
+            except Exception:  # noqa: BLE001
+                log.exception("could not list world tools (try %d)", i + 1)
+                await asyncio.sleep(1.0 * (i + 1))
 
     async def call(self, tool: str, attempts: int = 5, **wanted: Any) -> Any:
         await self.load_schemas()
