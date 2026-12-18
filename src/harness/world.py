@@ -8,6 +8,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import os
 from typing import Any
 
 import httpx
@@ -60,13 +61,16 @@ def _result_to_obj(result: Any) -> Any:
 ALIASES = {"world_brief": "view", "world_ask": "ask_person"}
 
 
+CALL_TIMEOUT_S = float(os.environ.get("HARNESS_WORLD_CALL_TIMEOUT_S", "90"))
+
+
 def transient(e: BaseException, depth: int = 0) -> bool:
     """A network failure or a 5xx from the world, anywhere in the exception (groups and causes included)."""
     if depth > 6 or e is None:
         return False
     if isinstance(e, (KeyboardInterrupt, SystemExit, asyncio.CancelledError)):
         return False
-    if isinstance(e, httpx.TransportError):
+    if isinstance(e, (httpx.TransportError, TimeoutError, asyncio.TimeoutError)):
         return True
     if isinstance(e, httpx.HTTPStatusError) and e.response is not None and e.response.status_code >= 500:
         return True
@@ -111,7 +115,9 @@ class World:
         delay = 2.0
         for attempt in range(4):
             try:
-                return await self._call_once(tool, args)
+                # A hung handshake (Larkspur run 3: initialize with the run token hung 30 min) is cut after 90 s
+                # and retried on a fresh connection instead of holding the order for the client's 5 min read.
+                return await asyncio.wait_for(self._call_once(tool, args), CALL_TIMEOUT_S)
             except BaseException as e:  # noqa: BLE001 - the MCP client raises ExceptionGroups
                 if attempt == 3 or not transient(e):
                     raise
@@ -137,7 +143,7 @@ class World:
         delay = 2.0
         for attempt in range(4):
             try:
-                return await self._list_tools_once()
+                return await asyncio.wait_for(self._list_tools_once(), CALL_TIMEOUT_S)
             except BaseException as e:  # noqa: BLE001
                 if attempt == 3 or not transient(e):
                     raise

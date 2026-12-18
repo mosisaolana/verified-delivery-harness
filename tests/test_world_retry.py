@@ -56,3 +56,20 @@ def test_failed_tool_list_is_not_cached(monkeypatch):
     monkeypatch.setattr(w, "list_tools", lt)
     assert asyncio.run(w._schemas()) == {}
     assert asyncio.run(w._schemas()) == {"view": {}}
+
+
+def test_a_hung_call_is_cut_and_retried(monkeypatch):
+    real_sleep = asyncio.sleep
+    monkeypatch.setattr(W.asyncio, "sleep", lambda s: real_sleep(0))
+    monkeypatch.setattr(W, "CALL_TIMEOUT_S", 0.2)
+    w = W.World("http://x/mcp", "t")
+    w.schemas = {"view": {}}
+    n = []
+
+    async def hang_then_ok(tool, args=None):
+        n.append(1)
+        if len(n) == 1:
+            await real_sleep(5)
+        return {"ok": 1}
+    monkeypatch.setattr(w, "_call_once", hang_then_ok)
+    assert asyncio.run(w.call("view")) == {"ok": 1} and len(n) == 2
