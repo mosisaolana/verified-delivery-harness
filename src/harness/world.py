@@ -5,10 +5,12 @@ to the live services themselves; the harness never moves money.
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 from typing import Any
 
+import httpx
 from mcp import ClientSession
 from mcp.client.streamable_http import streamablehttp_client
 
@@ -58,6 +60,22 @@ def _result_to_obj(result: Any) -> Any:
 ALIASES = {"world_brief": "view", "world_ask": "ask_person"}
 
 
+def transient(e: BaseException, depth: int = 0) -> bool:
+    """A network failure or a 5xx from the world, anywhere in the exception (groups and causes included)."""
+    if depth > 6 or e is None:
+        return False
+    if isinstance(e, (KeyboardInterrupt, SystemExit, asyncio.CancelledError)):
+        return False
+    if isinstance(e, httpx.TransportError):
+        return True
+    if isinstance(e, httpx.HTTPStatusError) and e.response is not None and e.response.status_code >= 500:
+        return True
+    for sub in getattr(e, "exceptions", None) or []:
+        if transient(sub, depth + 1):
+            return True
+    return transient(e.__cause__ or e.__context__, depth + 1) if (e.__cause__ or e.__context__) else False
+
+
 class World:
     def __init__(self, mcp_url: str, token: str):
         self.mcp_url = mcp_url
@@ -70,7 +88,7 @@ class World:
                 self.schemas = {t["name"]: t["input_schema"] or {} for t in await self.list_tools()}
             except Exception:  # noqa: BLE001 - a world that cannot list tools still gets direct calls
                 log.exception("could not list world tools")
-                self.schemas = {}
+                return {}  # not cached: the next call lists again (a failed list must not disable the aliases)
         return self.schemas
 
     async def schema(self, tool: str) -> dict[str, Any]:
@@ -88,6 +106,20 @@ class World:
         return await self._call(tool, args)
 
     async def _call(self, tool: str, args: dict[str, Any] | None = None) -> Any:
+        # Larkspur run 2 (2026-12-18): the order failed twice at the first world call on a Sim Hours ConnectTimeout
+        # and a 502 Bad Gateway. Transport errors and 5xx answers are retried with backoff (4 tries, ~14 s).
+        delay = 2.0
+        for attempt in range(4):
+            try:
+                return await self._call_once(tool, args)
+            except BaseException as e:  # noqa: BLE001 - the MCP client raises ExceptionGroups
+                if attempt == 3 or not transient(e):
+                    raise
+                log.warning("world %s failed (%s); retry %d in %.0f s", tool, type(e).__name__, attempt + 1, delay)
+                await asyncio.sleep(delay)
+                delay *= 2
+
+    async def _call_once(self, tool: str, args: dict[str, Any] | None = None) -> Any:
         headers = {"Authorization": f"Bearer {self.token}"} if self.token else {}
         async with streamablehttp_client(self.mcp_url, headers=headers) as (read, write, _):
             async with ClientSession(read, write) as session:
@@ -102,6 +134,19 @@ class World:
             raise WorldError(f"{tool}: {e}") from None
 
     async def list_tools(self) -> list[dict[str, Any]]:
+        delay = 2.0
+        for attempt in range(4):
+            try:
+                return await self._list_tools_once()
+            except BaseException as e:  # noqa: BLE001
+                if attempt == 3 or not transient(e):
+                    raise
+                log.warning("world list_tools failed (%s); retry %d in %.0f s", type(e).__name__, attempt + 1, delay)
+                await asyncio.sleep(delay)
+                delay *= 2
+        return []
+
+    async def _list_tools_once(self) -> list[dict[str, Any]]:
         headers = {"Authorization": f"Bearer {self.token}"} if self.token else {}
         async with streamablehttp_client(self.mcp_url, headers=headers) as (read, write, _):
             async with ClientSession(read, write) as session:
