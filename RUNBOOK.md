@@ -1,4 +1,8 @@
-# Runbook: interim run (Halden Trail)
+# Runbook
+
+Written for the interim (Halden Trail) and used unchanged for the Larkspur runs. Every graded run reached
+Sim Hours through the Relay (section on the Relay below); the ngrok steps are kept for the record but never worked
+for Sim Hours. Start graded runs from My agents → Endpoints in Sim Hours.
 
 Windows PowerShell, from the repo folder. Times are Addis Ababa (UTC+3).
 Interim deadline: **Wednesday 16 Dec, 23:00**.
