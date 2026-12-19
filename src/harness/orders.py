@@ -67,7 +67,12 @@ def app_endpoints(world_info: dict[str, Any]) -> dict[str, Any]:
     items, which pass them to the front door (/inbound, /healthz)."""
     base = str(world_info.get("inbound_url") or "").rstrip("/")
     if not base.startswith("https://"):
-        return {}
+        # HTTPS endpoint with no inbound_url from the world: our own public address (HARNESS_PUBLIC_URL, e.g. the
+        # ngrok domain) receives the webhooks at /inbound and answers health at /health.
+        pub = os.environ.get("HARNESS_PUBLIC_URL", "").rstrip("/")
+        if not pub.startswith("https://"):
+            return {}
+        return {"webhook_url": pub + "/inbound", "endpoints": {"health": pub + "/health"}}
     return {"webhook_url": base, "endpoints": {"health": base + "/health"}}
 
 

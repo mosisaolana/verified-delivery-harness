@@ -154,6 +154,20 @@ class Store:
                       (run_id,))
         return {"product_id": o["product_id"]} if o else None
 
+    def run_secrets(self) -> list[tuple[str, str]]:
+        """(run_id, secret) for every secret a run's world gave us (webhook_secret, inbound_secret), newest first.
+        Over HTTPS, Sim Hours signs a run's webhooks with these, not with the endpoint secret."""
+        out = []
+        for o in self._all("SELECT run_id, world_json FROM orders WHERE run_id IS NOT NULL ORDER BY created_at DESC"):
+            try:
+                w = json.loads(o.get("world_json") or "{}")
+            except ValueError:
+                continue
+            for k in ("webhook_secret", "inbound_secret"):
+                if w.get(k) and (o["run_id"], w[k]) not in out:
+                    out.append((o["run_id"], w[k]))
+        return out
+
     def get_version(self, product_id: str, version: str) -> dict[str, Any] | None:
         return self._one("SELECT * FROM versions WHERE product_id=? AND version=?", (product_id, version))
 

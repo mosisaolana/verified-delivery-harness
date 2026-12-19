@@ -80,7 +80,8 @@ class SimHoursAuth:
     async def __call__(self, scope, receive, send):
         if scope["type"] != "http":
             return await self.app(scope, receive, send)
-        if scope["path"] in ("/healthz", "/"):
+        if scope["path"] in ("/healthz", "/", "/health") or scope.get("method") == "GET" and \
+                scope["path"].rstrip("/").endswith("/health"):
             return await _health(send, self.settings)
 
         chunks, more = [], True
@@ -91,8 +92,18 @@ class SimHoursAuth:
         body = b"".join(chunks)
         headers = {k.decode().lower(): v.decode() for k, v in scope["headers"]}
 
+        webhook_path = not scope["path"].rstrip("/").endswith("/mcp")
+        run_of_secret = None
         if self.settings.secret:
             v = verify_any(self.settings.secret, headers, body)
+            if not v.ok and webhook_path and self.store is not None and headers.get("webhook-signature"):
+                # HTTPS endpoint: Sim Hours posts a run's webhooks straight to release.webhook_url, signed with
+                # that run's webhook secret (Standard Webhooks), not the endpoint secret.
+                for rid, sec in self.store.run_secrets():
+                    if verify_any(sec, {k: h for k, h in headers.items() if k != "authorization"}, body).ok:
+                        v, run_of_secret = verify_any(sec, {k: h for k, h in headers.items()
+                                                            if k != "authorization"}, body), rid
+                        break
             if not v.ok:
                 log.warning("rejected call: %s", v.reason)
                 return await _json(send, 401, {"error": "unauthorized", "reason": v.reason})
@@ -100,8 +111,8 @@ class SimHoursAuth:
             return await _json(send, 401, {"error": "unauthorized",
                                            "reason": "HARNESS_SECRET not set; only describe is served"})
 
-        if scope["path"].startswith("/inbound"):
-            return await self._inbound(body, send)
+        if webhook_path:
+            return await self._inbound(body, send, headers, run_of_secret)
 
         tool = _retry_safe_tool(body)
         wid = headers.get("webhook-id")
@@ -109,7 +120,7 @@ class SimHoursAuth:
             return await self._once(wid, tool, body, scope, receive, send)
         return await self._pass(body, scope, receive, send)
 
-    async def _inbound(self, body: bytes, send):
+    async def _inbound(self, body: bytes, send, headers: dict | None = None, run_of_secret: str | None = None):
         """A world webhook for a run's app (approval.decided, refund.settled, ...). Over Relay it arrives as an
         inbox item of kind webhook; scripts/relay.py posts {run_id, type, webhook_id, body} here (signed like
         any call). It is passed to the product's live version as a delivery, so the app's own idempotency
@@ -118,8 +129,18 @@ class SimHoursAuth:
             msg = json.loads(body or b"{}")
         except ValueError:
             return await _json(send, 400, {"error": "bad json"})
+        if isinstance(msg, dict) and "body" not in msg and headers is not None:
+            # A webhook straight from Sim Hours (HTTPS endpoint): {type, data | fields...} with Standard Webhooks
+            # headers. Give it the relay's shape {run_id, type, webhook_id, body}.
+            msg = {"run_id": msg.get("run_id") or run_of_secret, "type": msg.get("type") or headers.get("webhook-type"),
+                   "webhook_id": headers.get("webhook-id") or msg.get("id") or msg.get("webhook_id"),
+                   "body": msg.get("data") if isinstance(msg.get("data"), dict) else msg}
         traffic = self.state["traffic"] if hasattr(self, "state") else None
         store = self.store
+        if isinstance(msg, dict) and not msg.get("run_id") and store is not None:
+            # Signed with the endpoint secret and no run named: the newest run we hold an order for.
+            newest = store._one("SELECT run_id FROM orders WHERE run_id IS NOT NULL ORDER BY created_at DESC")
+            msg["run_id"] = newest["run_id"] if newest else None
         prod = store.product_for_run(str(msg.get("run_id") or "")) if store else None
         live_run = (store.get_product(prod["product_id"]) or {}).get("run_id") if prod else None
         if prod and traffic is not None and (not traffic.live_version(prod["product_id"])
