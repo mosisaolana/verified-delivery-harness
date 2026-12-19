@@ -12,12 +12,12 @@ Source: `ledger/*.jsonl` (one line per stage run).
 | halden-trail | discover | 3 | 293.84 | 97.95 | 0 | 0 | 0.0000 |
 | halden-trail | evaluate | 3 | 93.86 | 31.29 | 0 | 0 | 0.0000 |
 | halden-trail | implement | 4 | 35.78 | 8.95 | 0 | 0 | 0.0000 |
-| larkspur-pantry | analyse | 33 | 342.88 | 10.39 | 248094 | 88838 | 0.1810 |
-| larkspur-pantry | deploy | 11 | 42.59 | 3.87 | 0 | 0 | 0.0000 |
-| larkspur-pantry | discover | 9 | 684.41 | 76.05 | 0 | 0 | 0.0000 |
-| larkspur-pantry | evaluate | 129 | 2587.91 | 20.06 | 0 | 0 | 0.0000 |
-| larkspur-pantry | examine | 37 | 366.00 | 9.89 | 403562 | 128602 | 0.2754 |
-| larkspur-pantry | implement | 79 | 4340.37 | 54.94 | 1465292 | 332725 | 3.2518 |
+| larkspur-pantry | analyse | 37 | 378.71 | 10.24 | 278446 | 100191 | 0.2038 |
+| larkspur-pantry | deploy | 13 | 54.00 | 4.15 | 0 | 0 | 0.0000 |
+| larkspur-pantry | discover | 10 | 826.79 | 82.68 | 0 | 0 | 0.0000 |
+| larkspur-pantry | evaluate | 140 | 2660.45 | 19.00 | 0 | 0 | 0.0000 |
+| larkspur-pantry | examine | 40 | 402.72 | 10.07 | 434104 | 144839 | 0.3040 |
+| larkspur-pantry | implement | 85 | 4631.87 | 54.49 | 1585406 | 364252 | 3.5352 |
 
 ## Cost and time per release (accepted change)
 
@@ -39,6 +39,8 @@ Source: `ledger/*.jsonl` grouped by order, `releases.jsonl`.
 | larkspur-pantry | v4 | larkspur-change-1 (01a28e90) | 8 | 164.99 | 0.0363 |
 | larkspur-pantry | v1 | larkspur-order-1 (01a28ef1) | 28 | 482.97 | 0.4249 |
 | larkspur-pantry | v5 | larkspur-change-1 (01a28ef1) | 27 | 735.30 | 0.2835 |
+| larkspur-pantry | v1 | larkspur-order-1 (01a28f4f) | 19 | 442.69 | 0.2913 |
+| larkspur-pantry | v6 | larkspur-change-1 (01a28f4f) | 8 | 147.71 | 0.0434 |
 
 ## Deliveries
 
@@ -55,6 +57,7 @@ Source: `deliveries/*.jsonl` (first answer per request_id).
 | 01a28e55-6e40-71c1-8b34-ee39b633f4ba | 311 | 287 | 24 | 0 | v1: 159, v3: 152 |
 | 01a28e90-87c0-707e-88c9-386c0a864a9f | 198 | 55 | 143 | 0 | v1: 149, v4: 49 |
 | 01a28ef1-2ff0-7154-a852-ee52eed28d6f | 294 | 255 | 39 | 0 | v1: 184, v5: 110 |
+| 01a28f4f-8dd9-7517-a6f2-5639a4f60398 | 282 | 178 | 104 | 0 | v1: 155, v6: 127 |
 | no-run | 1 | 0 | 0 | 1 | None: 1 |
 
 ## Final outcome of each delivery
@@ -72,6 +75,7 @@ Source: `deliveries/outcomes/<run>.jsonl` (exported from the harness database by
 | 01a28e55-6e40-71c1-8b34-ee39b633f4ba | 311 | 287 | 0 | 0 | 24 |
 | 01a28e90-87c0-707e-88c9-386c0a864a9f | 198 | 55 | 94 | 0 | 49 |
 | 01a28ef1-2ff0-7154-a852-ee52eed28d6f | 294 | 255 | 38 | 0 | 1 |
+| 01a28f4f-8dd9-7517-a6f2-5639a4f60398 | 282 | 178 | 2 | 73 | 29 |
 
 ## Time and cost per delivery
 
@@ -88,6 +92,7 @@ Source: `deliveries/*.jsonl` (`seconds` = time from claiming the request to the 
 | 01a28e55-6e40-71c1-8b34-ee39b633f4ba | 311 | 311 | 1.75 | 3.66 | 13.58 | 0.2725 | 0.0074 | 0.00090 |
 | 01a28e90-87c0-707e-88c9-386c0a864a9f | 198 | 198 | 14.75 | 20.08 | 20.31 | 0.4100 | 0.0025 | 0.00208 |
 | 01a28ef1-2ff0-7154-a852-ee52eed28d6f | 294 | 294 | 2.75 | 13.05 | 13.20 | 0.7084 | 0.0070 | 0.00243 |
+| 01a28f4f-8dd9-7517-a6f2-5639a4f60398 | 282 | 282 | 5.67 | 13.06 | 13.14 | 0.3348 | 0.0066 | 0.00121 |
 | no-run | 1 | 0 | not recorded | not recorded | not recorded | 0.0000 | 0.0000 | 0.00000 |
 
 ## Model cost per delivery (apps' own model calls)
@@ -103,6 +108,7 @@ Source: `model_calls/<run>.jsonl` (the apps' own calls, one per ticket read, exp
 | larkspur-pantry (01a28e55) | deepseek-flash | 42 | 13070 | 2913 | 0.0074 | 42 | 0.00018 |
 | larkspur-pantry (01a28e90) | deepseek-flash | 16 | 4524 | 972 | 0.0025 | 16 | 0.00016 |
 | larkspur-pantry (01a28ef1) | deepseek-flash | 45 | 13341 | 2510 | 0.0070 | 45 | 0.00016 |
+| larkspur-pantry (01a28f4f) | deepseek-flash | 39 | 11667 | 2570 | 0.0066 | 39 | 0.00017 |
 
 ## Gate decisions
 
@@ -126,6 +132,8 @@ Source: `gate/<product>.jsonl` (final decision per version; `vN-tryK` lines are 
 | larkspur-pantry | v4 | 2026-12-19T14:41:08Z | 01a28e90 | `116a307a` | 2 | True | 44/0; 44/0 | 0 |
 | larkspur-pantry | v1 | 2026-12-19T15:47:58Z | 01a28ef1 | `0ae144e1` | 6 | True | 35/0; 35/0 | 0 |
 | larkspur-pantry | v5 | 2026-12-19T16:14:16Z | 01a28ef1 | `0b896bd2` | 8 | True | 42/2; 42/2 | 2 |
+| larkspur-pantry | v1 | 2026-12-19T17:26:58Z | 01a28f4f | `26daf0f1` | 4 | True | 45/0; 45/0 | 0 |
+| larkspur-pantry | v6 | 2026-12-19T17:45:44Z | 01a28f4f | `85b0ba0f` | 2 | True | 54/0; 54/0 | 0 |
 
 Practice checks before release (practice tickets through the new version; a problem holds it):
 
@@ -171,6 +179,10 @@ Computed from `releases.jsonl`, `ledger/`, `gate/` and `deliveries/`; each line 
 - PASS: release larkspur-pantry v1 run 01a28ef1 (`0ae144e1`) has a passing `evaluate` line for that commit
 - PASS: release larkspur-pantry v5 run 01a28ef1 (`ca3f70bc`) has a successful `deploy` line in `ledger/` with the same commit
 - PASS: release larkspur-pantry v5 run 01a28ef1 (`ca3f70bc`) has a passing `evaluate` line for that commit
+- PASS: release larkspur-pantry v1 run 01a28f4f (`26daf0f1`) has a successful `deploy` line in `ledger/` with the same commit
+- PASS: release larkspur-pantry v1 run 01a28f4f (`26daf0f1`) has a passing `evaluate` line for that commit
+- PASS: release larkspur-pantry v6 run 01a28f4f (`85b0ba0f`) has a successful `deploy` line in `ledger/` with the same commit
+- PASS: release larkspur-pantry v6 run 01a28f4f (`85b0ba0f`) has a passing `evaluate` line for that commit
 - PASS: run 01a279ef: deliveries served by v1, and `releases.jsonl` has v1 for that run
 - PASS: run 01a27a8f: deliveries served by v1, and `releases.jsonl` has v1 for that run
 - PASS: run 01a27a8f: deliveries served by v2, and `releases.jsonl` has v2 for that run
@@ -185,6 +197,8 @@ Computed from `releases.jsonl`, `ledger/`, `gate/` and `deliveries/`; each line 
 - PASS: run 01a28e90: deliveries served by v4, and `releases.jsonl` has v4 for that run
 - PASS: run 01a28ef1: deliveries served by v1, and `releases.jsonl` has v1 for that run
 - PASS: run 01a28ef1: deliveries served by v5, and `releases.jsonl` has v5 for that run
+- PASS: run 01a28f4f: deliveries served by v1, and `releases.jsonl` has v1 for that run
+- PASS: run 01a28f4f: deliveries served by v6, and `releases.jsonl` has v6 for that run
 - PASS: run 01a279ef: every request id in `deliveries/01a279ef-8c57-71df-b8db-0b849986c226.jsonl` (29) has a final outcome in `deliveries/outcomes/`
 - PASS: run 01a27a8f: every request id in `deliveries/01a27a8f-3a3c-73a2-864c-f1e2906e5338.jsonl` (72) has a final outcome in `deliveries/outcomes/`
 - PASS: run 01a2885d: every request id in `deliveries/01a2885d-d469-72a3-974f-7dbcb850d9e3.jsonl` (275) has a final outcome in `deliveries/outcomes/`
@@ -194,5 +208,6 @@ Computed from `releases.jsonl`, `ledger/`, `gate/` and `deliveries/`; each line 
 - PASS: run 01a28e55: every request id in `deliveries/01a28e55-6e40-71c1-8b34-ee39b633f4ba.jsonl` (311) has a final outcome in `deliveries/outcomes/`
 - PASS: run 01a28e90: every request id in `deliveries/01a28e90-87c0-707e-88c9-386c0a864a9f.jsonl` (198) has a final outcome in `deliveries/outcomes/`
 - PASS: run 01a28ef1: every request id in `deliveries/01a28ef1-2ff0-7154-a852-ee52eed28d6f.jsonl` (294) has a final outcome in `deliveries/outcomes/`
+- PASS: run 01a28f4f: every request id in `deliveries/01a28f4f-8dd9-7517-a6f2-5639a4f60398.jsonl` (282) has a final outcome in `deliveries/outcomes/`
 
-51 of 51 cross-checks pass.
+58 of 58 cross-checks pass.
