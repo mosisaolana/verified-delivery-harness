@@ -120,7 +120,7 @@ blue-green switch (none may fail, later ones must be served by v2).
 | discover (all products) | `discovery.py`: scripted questions by role and rule area, follow-ups on what people name | none |
 | analyse (unknown client) | `build_loop.py` analyst role: follow-up questions, the mold | the order's model service, else the sandbox's, else DeepSeek `deepseek-flash` |
 | examine (unknown client) | `build_loop.py` examiner role: pytest checks from the mold, kept from the builder | same, or `HARNESS_MODEL_EXAMINER` |
-| implement (unknown client) | `build_loop.py` builder role inside `templates/rule_app`; repairs | same, or `HARNESS_MODEL_BUILDER` / `HARNESS_MODEL_REPAIR` |
+| implement (unknown client) | `build_loop.py` builder role inside `templates/rule_app`; repairs | `HARNESS_MODEL_BUILDER` / `HARNESS_MODEL_REPAIR`: in every Larkspur run `deepseek-v4-pro` (the stronger model writes code; analyst and examiner stay on `deepseek-flash`); RESULTS.md "Routing per stage" shows each role's runs, tokens and cost from the ledger |
 | implement (refund desk) | `templates/refund_desk` configured from the mold | none |
 | evaluate | `gate.py`: examiner checks run twice in a separate process | none |
 | app: ticket reading | refund desk `intent.py` (closed JSON schema) | the order's model service, else sandbox, else DeepSeek `deepseek-flash`, else keywords |

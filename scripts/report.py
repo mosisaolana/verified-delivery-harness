@@ -91,6 +91,20 @@ def main() -> None:
         R.append(f"| {p} | {s} | {len(es)} | {t:.2f} | {t / len(es):.2f} | {sum(e['tokens_in'] for e in es)} | "
                  f"{sum(e['tokens_out'] for e in es)} | {sum(e['cost_usd'] for e in es):.4f} |")
 
+    R += ["", "## Routing per stage (which harness and model each stage ran on)", "",
+          "Source: `ledger/*.jsonl` (`harness` and `model` of each stage run). The choice for each product is fixed "
+          "by the harness (DESIGN.md, \"Stages and routing\"): a known product (Halden) is built from a template "
+          "with no model; an unknown client (Larkspur) goes through the build loop's analyst, examiner and builder roles.", "",
+          "| Product | Stage | Harness | Model | Stage runs | Total time (s) | Tokens in | Tokens out | Cost (USD) |",
+          "|---|---|---|---|---|---|---|---|---|"]
+    gr = defaultdict(list)
+    for e in ledger:
+        gr[(e["product_id"], e["stage"], e.get("harness") or "", e.get("model") or "none")].append(e)
+    for (pid, st, h, m), es in sorted(gr.items()):
+        R.append(f"| {pid} | {st} | {h} | {m} | {len(es)} | {sum(e['time_s'] for e in es):.2f} | "
+                 f"{sum(e['tokens_in'] for e in es)} | {sum(e['tokens_out'] for e in es)} | "
+                 f"{sum(e['cost_usd'] for e in es):.4f} |")
+
     R += ["", "## Cost and time per release (accepted change)", "",
           "Source: `ledger/*.jsonl` grouped by order, `releases.jsonl`.", "",
           "| Product | Version | Order | Stage runs | Time (s) | Cost (USD) |", "|---|---|---|---|---|---|"]
