@@ -158,6 +158,10 @@ class SimHoursAuth:
             except ValueError:
                 pass
         payload = raw if isinstance(raw, dict) else {"value": raw}
+        if isinstance(payload.get("data"), dict) and ("type" in payload or "timestamp" in payload):
+            # Larkspur run 5: webhook bodies come as {type, timestamp, data: {refund_id, ...}}; apps read the fields
+            # at the top ("Missing refund_id"). Lift data's fields up, keeping the envelope beside them.
+            payload = {**payload, **{k: v for k, v in payload["data"].items() if k not in payload}}
         payload = {**payload, "event_id": payload.get("event_id") or msg.get("webhook_id")}
         args = {"product_id": prod["product_id"], "request_id": f"wh:{msg.get('webhook_id')}",
                 "kind": str(msg.get("type") or "webhook"), "virtual_now": payload.get("virtual_now"),
