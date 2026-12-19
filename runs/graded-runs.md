@@ -30,6 +30,6 @@ run's page (debrief files in this folder where we copied them). Records of each 
 Version numbers count up per product across runs from run 6 on (v3, v4, v5, v6 are the change orders of runs 6 to 9).
 
 Fixes between runs 5 and 8 (`93f36d2`, `b6ae6de`, `f6fd222`, `2d6fd0a`, `afc4661`) each served the runs after them. `abfdab0` (after run 8) served run 9 (G36); the Final 3 changes (release tags, report cross-checks, exports, claims checker) served no graded run (G29).
-| 01a28f4f | 12-19 17:18 | `abfdab0` | v1, v6 (change) | not shown yet when this file was written | Sim Hours relay 500/503s from about 17:54 to 18:20 UTC; G36 |
+| 01a28f4f | 12-19 17:18 | `abfdab0` | v1, v6 (change) | composite 61 (from the Sim Hours runs page) | Sim Hours relay 500/503s from about 17:54 to 18:20 UTC; G36 |
 
 Best Larkspur run: 01a28e55 (run 6), composite 64.
