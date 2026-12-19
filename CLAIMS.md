@@ -67,7 +67,8 @@ no file behind it is removed, not kept.
 | G32 | Larkspur's harness and app model calls used our own DeepSeek key (no metered model service was offered for the Friday run), so Sim Hours could not score cost; `ledger/larkspur-pantry.jsonl` records the harness's own token counts and cost at DeepSeek list prices (`prices.json`). |
 | G33 | Larkspur run 6 (2026-12-19, run 01a28e55, harness `b6ae6de`) scored composite 64 on the Sim Hours runs page (per-area debrief not copied). v1 went live at 12:49 UTC and the change went live as v3 at 13:09 UTC (`releases.jsonl`). 217 of 311 deliveries were handed to a person with "ValueError: Invalid isoformat string: ''": the generated handler parsed an empty date field, and the frame's safety net caught the crash (`deliveries/outcomes/01a28e55-6e40-71c1-8b34-ee39b633f4ba.jsonl`). Fixed for run 7 in `2d6fd0a` and `f6fd222` (Sim Hours' advice: 30 s world-call cut, 2/4/8 s app backoff, stop retrying once a run ends); `f6fd222` was pulled at 13:36 while run 6 was still open. |
 | G34 | Larkspur run 7 (2026-12-19, run 01a28e90, harness `2d6fd0a`) scored composite 47. The generated v1 passed the gate, but the live smoke test timed out against the slow world, so the harness released the safe fallback as v1 (every ticket to a person, no money; `releases.jsonl` note "SAFE FALLBACK"). The change went live as v4 at 14:41 UTC. 48 first answers were "service error, will retry" and 94 deliveries finished later in the background. Fixed for run 8 in `afc4661` (a slow world no longer refuses a passing build; posts to unknown chat channels don't block tickets). |
-| G35 | Larkspur run 8 (2026-12-19, run 01a28ef1, harness `afc4661`): v1 live at 15:48 UTC, change live as v5 at 16:14 UTC. By 16:25 UTC, 201 of 242 deliveries had answered "Missing delivery info; set pending" (`deliveries/outcomes/01a28ef1-2ff0-7154-a852-ee52eed28d6f.jsonl`). Score: `runs/graded-runs.md`. |
+| G35 | Larkspur run 8 (2026-12-19, run 01a28ef1, harness `afc4661`) scored composite 50 on the Sim Hours runs page (per-area debrief not copied). v1 went live at 15:48 UTC and the change went live as v5 at 16:14 UTC, but 292 of 294 deliveries answered "Missing delivery info; set pending" (254 at once, 38 after a background retry; `deliveries/outcomes/01a28ef1-2ff0-7154-a852-ee52eed28d6f.jsonl`): the live records name the delivery date and day differently from what the generated handler asked `ctx.pick` for. Fixed afterwards in `abfdab0` (`ctx.pick` finds differently named delivery dates and days; empty values count as missing). |
+| G36 | Larkspur run 9 (2026-12-19, harness `abfdab0`) started after the Sim Hours relay recovered from 503s and dropped connections (about 16:43 to 17:15 UTC). Its records and score: `runs/graded-runs.md`. |
 
 ## Note to a client
 
@@ -80,7 +81,7 @@ for a person; a release is a named commit in your product repository, tagged so 
 every answer records which version gave it (claim 3, `deliveries/`).
 
 What did not hold up, and what to check before trusting it with your own business: for a business we had not seen
-before (Larkspur Pantry), our agent runs scored between 44 and 64, and two produced no score (`runs/graded-runs.md`). The code it writes was
+before (Larkspur Pantry), our eight agent runs scored between 44 and 64, and two produced no score (`runs/graded-runs.md`). The code it writes was
 right on the checks, but the live world sent data in shapes our rehearsals had not shown (wrapped answers, nested
 webhook bodies, field names), and each run found a new one (G22, G26, G27, G33, G35). When the world service was slow, most
 answers came late: they were finished in the background, but late (G26, G27). Read the mold it writes

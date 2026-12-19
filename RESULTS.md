@@ -54,7 +54,7 @@ Source: `deliveries/*.jsonl` (first answer per request_id).
 | 01a28dd9-6bc6-768d-9518-be22d1dd71fc | 306 | 24 | 282 | 0 | v1: 306 |
 | 01a28e55-6e40-71c1-8b34-ee39b633f4ba | 311 | 287 | 24 | 0 | v1: 159, v3: 152 |
 | 01a28e90-87c0-707e-88c9-386c0a864a9f | 198 | 55 | 143 | 0 | v1: 149, v4: 49 |
-| 01a28ef1-2ff0-7154-a852-ee52eed28d6f | 238 | 201 | 37 | 0 | v1: 184, v5: 54 |
+| 01a28ef1-2ff0-7154-a852-ee52eed28d6f | 294 | 255 | 39 | 0 | v1: 184, v5: 110 |
 | no-run | 1 | 0 | 0 | 1 | None: 1 |
 
 ## Final outcome of each delivery
@@ -71,7 +71,7 @@ Source: `deliveries/outcomes/<run>.jsonl` (exported from the harness database by
 | 01a28dd9-6bc6-768d-9518-be22d1dd71fc | 306 | 24 | 105 | 171 | 6 |
 | 01a28e55-6e40-71c1-8b34-ee39b633f4ba | 311 | 287 | 0 | 0 | 24 |
 | 01a28e90-87c0-707e-88c9-386c0a864a9f | 198 | 55 | 94 | 0 | 49 |
-| 01a28ef1-2ff0-7154-a852-ee52eed28d6f | 242 | 205 | 37 | 0 | 0 |
+| 01a28ef1-2ff0-7154-a852-ee52eed28d6f | 294 | 255 | 38 | 0 | 1 |
 
 ## Time and cost per delivery
 
@@ -87,7 +87,7 @@ Source: `deliveries/*.jsonl` (`seconds` = time from claiming the request to the 
 | 01a28dd9-6bc6-768d-9518-be22d1dd71fc | 306 | 306 | 20.03 | 20.05 | 21.86 | 0.2134 | 0.0050 | 0.00071 |
 | 01a28e55-6e40-71c1-8b34-ee39b633f4ba | 311 | 311 | 1.75 | 3.66 | 13.58 | 0.2725 | 0.0074 | 0.00090 |
 | 01a28e90-87c0-707e-88c9-386c0a864a9f | 198 | 198 | 14.75 | 20.08 | 20.31 | 0.4100 | 0.0025 | 0.00208 |
-| 01a28ef1-2ff0-7154-a852-ee52eed28d6f | 238 | 238 | 2.67 | 13.05 | 13.20 | 0.7084 | 0.0067 | 0.00300 |
+| 01a28ef1-2ff0-7154-a852-ee52eed28d6f | 294 | 294 | 2.75 | 13.05 | 13.20 | 0.7084 | 0.0070 | 0.00243 |
 | no-run | 1 | 0 | not recorded | not recorded | not recorded | 0.0000 | 0.0000 | 0.00000 |
 
 ## Model cost per delivery (apps' own model calls)
@@ -102,7 +102,7 @@ Source: `model_calls/<run>.jsonl` (the apps' own calls, one per ticket read, exp
 | larkspur-pantry (01a28dd9) | deepseek-flash | 30 | 9345 | 1855 | 0.0050 | 30 | 0.00017 |
 | larkspur-pantry (01a28e55) | deepseek-flash | 42 | 13070 | 2913 | 0.0074 | 42 | 0.00018 |
 | larkspur-pantry (01a28e90) | deepseek-flash | 16 | 4524 | 972 | 0.0025 | 16 | 0.00016 |
-| larkspur-pantry (01a28ef1) | deepseek-flash | 43 | 12749 | 2397 | 0.0067 | 43 | 0.00016 |
+| larkspur-pantry (01a28ef1) | deepseek-flash | 45 | 13341 | 2510 | 0.0070 | 45 | 0.00016 |
 
 ## Gate decisions
 
@@ -193,6 +193,6 @@ Computed from `releases.jsonl`, `ledger/`, `gate/` and `deliveries/`; each line 
 - PASS: run 01a28dd9: every request id in `deliveries/01a28dd9-6bc6-768d-9518-be22d1dd71fc.jsonl` (306) has a final outcome in `deliveries/outcomes/`
 - PASS: run 01a28e55: every request id in `deliveries/01a28e55-6e40-71c1-8b34-ee39b633f4ba.jsonl` (311) has a final outcome in `deliveries/outcomes/`
 - PASS: run 01a28e90: every request id in `deliveries/01a28e90-87c0-707e-88c9-386c0a864a9f.jsonl` (198) has a final outcome in `deliveries/outcomes/`
-- PASS: run 01a28ef1: every request id in `deliveries/01a28ef1-2ff0-7154-a852-ee52eed28d6f.jsonl` (238) has a final outcome in `deliveries/outcomes/`
+- PASS: run 01a28ef1: every request id in `deliveries/01a28ef1-2ff0-7154-a852-ee52eed28d6f.jsonl` (294) has a final outcome in `deliveries/outcomes/`
 
 51 of 51 cross-checks pass.

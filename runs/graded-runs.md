@@ -25,8 +25,11 @@ run's page (debrief files in this folder where we copied them). Records of each 
 
 | 01a28e55 | 12-19 12:45 | `b6ae6de` (`f6fd222` was pulled at 13:36 while the run was still open) | v1, v3 (change) | composite 64 (from the Sim Hours runs page) | 217 of 311 tickets handed to a person after the generated handler crashed on an empty date; G33 |
 | 01a28e90 | 12-19 13:50 | `2d6fd0a` | v1 (safe fallback), v4 (change) | composite 47 (from the Sim Hours runs page) | the slow world failed the live smoke test, so the safe fallback went out as v1; G34 |
-| 01a28ef1 | 12-19 15:36 | `afc4661` | v1, v5 (change) | (to be filled when the run closes) | G35 |
+| 01a28ef1 | 12-19 15:36 | `afc4661` | v1, v5 (change) | composite 50 (from the Sim Hours runs page) | 292 of 294 tickets set pending with "Missing delivery info"; G35 |
 
 Version numbers count up per product across runs from run 6 on (v3, v4, v5 are the change orders of runs 6, 7 and 8).
 
-Fixes between runs 5 and 8 (`93f36d2`, `b6ae6de`, `f6fd222`, `2d6fd0a`, `afc4661`) each served the runs after them; the Final 3 changes (release tags, report cross-checks, exports, claims checker) served no graded run (G29).
+Fixes between runs 5 and 8 (`93f36d2`, `b6ae6de`, `f6fd222`, `2d6fd0a`, `afc4661`) each served the runs after them. `abfdab0` (after run 8) served run 9 (G36); the Final 3 changes (release tags, report cross-checks, exports, claims checker) served no graded run (G29).
+| (run 9) | 12-19 ~17:17 | `abfdab0` | (to be filled when the run closes) | | G36 |
+
+Best Larkspur run so far: 01a28e55 (run 6), composite 64.

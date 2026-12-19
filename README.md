@@ -6,7 +6,7 @@ app's live traffic with exactly-once, versioned, blue-green delivery.
 
 Status (2026-12-19, Final 3): front door, Relay, traffic channel, blue-green change-over, discovery → mold →
 examiner gate → deploy, the Halden Trail refund desk and the build loop for unknown clients are built and tested
-(109 tests). Halden Trail graded run 2 scored 97 (the interim). The Friday client, Larkspur Pantry, was run eight
+(110 tests). Halden Trail graded run 2 scored 97 (the interim). The Friday client, Larkspur Pantry, was run eight
 times with the build loop; the best scored 64 (`runs/graded-runs.md`, CLAIMS G22 to G35).
 
 **Reading guide for grading.** Harness code: `src/harness/` (front door, orders and stages, gate, deploy,
