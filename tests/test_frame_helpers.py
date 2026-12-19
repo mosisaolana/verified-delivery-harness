@@ -1007,3 +1007,24 @@ def test_larkspur_run7_unknown_post_channel_is_skipped():
         assert False, "an approval request must not be skipped"
     except WorldCallError:
         pass
+
+
+def test_larkspur_run8_delivery_date_and_day_from_records():
+    """Run 8: ctx.pick(order, "delivery_date") / ("delivery_day") on an order with delivered_at -> None ->
+    "Missing delivery info" on 201 of 242 tickets."""
+    import ctx as C
+
+    class S:
+        def get(self, k): return None
+        def put(self, k, v): pass
+
+    c = C.Ctx(None, S(), {}, None, "r1")
+    order = {"id": "LKO-1", "customer": "c1", "delivered_at": "2026-03-10 18:30", "tz": "Europe/Dublin",
+             "created_at": "2026-03-01T10:00:00Z"}
+    assert c.pick(order, "delivery_date", "date") == "2026-03-10 18:30"
+    assert c.pick(order, "delivery_day", "day") == "Tuesday"
+    sub = {"id": "s1", "delivery_day": "thursday"}
+    c.seen.append(sub)
+    assert c.pick({"id": "x"}, "delivery_day") == "thursday"
+    assert c.pick({"a": ""}, "a", default=5) == 5
+    assert c.pick({"status": "open"}, "status") == "open"
