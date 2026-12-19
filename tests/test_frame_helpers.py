@@ -982,3 +982,28 @@ def test_larkspur_run6_minor_units_and_channel_retry():
     asyncio.run(c.call("teamchat_request_approval", channel="#customer-care", subject="LK-1", amount=1, reason="r",
                        idempotency_key="k3"))
     assert w.calls[-1][1]["channel"] == "#accounts"
+
+
+def test_larkspur_run7_unknown_post_channel_is_skipped():
+    import asyncio
+    import ctx as C
+    from worldapi import WorldCallError
+
+    class W:
+        schemas = {}
+        async def call(self, tool, **a):
+            raise WorldCallError('{"status": "error", "response": {"error": "channel_unknown"}}')
+
+    class S:
+        def get(self, k): return None
+        def put(self, k, v): pass
+
+    c = C.Ctx(W(), S(), {}, None, "r1")
+    out = asyncio.run(c.call("teamchat_post", channel="team", text="x", idempotency_key="k"))
+    assert out.get("skipped") is True
+    try:
+        asyncio.run(c.call("teamchat_request_approval", channel="team", subject="s", amount=1, reason="r",
+                           idempotency_key="k"))
+        assert False, "an approval request must not be skipped"
+    except WorldCallError:
+        pass

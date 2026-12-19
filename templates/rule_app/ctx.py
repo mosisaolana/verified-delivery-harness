@@ -559,6 +559,8 @@ class Ctx:
             out = await self.world.call(tool, **args)
         except WorldCallError as e:
             out = await self._retry_channel(tool, args, e)
+        if isinstance(out, dict) and out.get("skipped") is True and out.get("reason") == "channel_unknown":
+            return out  # nothing happened in the world: not counted as an action
         if not READ_TOOL.search(tool):
             self.writes += 1  # counted only once the world accepted it (a swallowed failure is no action)
             self.write_calls.append((tool, dict(args)))
@@ -615,6 +617,11 @@ class Ctx:
             except WorldCallError as e2:
                 if "channel" not in str(e2).lower():
                     raise
+        if re.search(r"post|message|notify|send", tool, re.I) and "approv" not in tool.lower():
+            # Larkspur run 7: every escalation posted to channel "team" (unknown), raised, and the whole ticket
+            # was deferred until it went unanswered. A team-chat note is not the ticket's outcome: skip it.
+            self.log.append(f"{tool}: no known channel among {sorted(tried)}; post skipped")
+            return {"skipped": True, "reason": "channel_unknown"}
         raise err
 
     def unpaid(self) -> dict | None:

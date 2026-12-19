@@ -843,6 +843,7 @@ class OrderPipeline:
                 # The text_of advice is for the builder; the gate refuses only what the smoke deliveries showed.
                 # Unpaid money is caught live too (the frame hands it to a person), so it is advice, not a refusal.
                 probs = [x for x in probs if not x.startswith("handler.py never calls ctx.text_of")
+                         and not x.startswith("(advice)")
                          and "but moved no money" not in x and "no reply to the customer" not in x]
                 gate["handler_smoke"] = probs or "pass"
                 if probs:
