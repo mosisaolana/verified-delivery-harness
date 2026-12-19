@@ -110,3 +110,22 @@ line to fix, and the builder and repair prompts state the order (earlier date fi
 ## What the Halden graded run 2 debrief taught (2026-12-16)
 
 Run 2 scored 97 (`runs/halden-run2-grade.json`). Discovery was the weakest axis: 14 of 17 hidden requirements. Of 40 questions, 16 earned nothing. The live personas answer one rule per question by keyword; when nothing matches they answer with time-stamped small talk ("At 09:00: ...") or a deflection ("Ask me about approvals, limits, fees or repeat refunds"). Our `_concrete()` counted the small talk as an answer (it has digits), so the topic stopped at the first person. Changes (`66c2c1f`): small talk and deflections are not answers; a repeated answer moves the topic to the next person (up to three); the same question in other words is not asked twice; the topics a person names in a deflection are asked next; repeat refunds are asked on their own. Test: `tests/test_discovery_live.py` with personas shaped like the live ones.
+
+## What the Larkspur Pantry runs taught (2026-12-18 and 19)
+
+Nine graded runs of an unknown client through the build loop (`runs/graded-runs.md`; CLAIMS G22 to G36).
+
+- The generated code passed its checks in almost every run, and still lost cases live, because the live world's
+  data differed from the rehearsal world each time: a double envelope (run 1), one-field read answers stored as
+  nested dicts (run 4), webhook fields under `data` and a packing event naming `week` (run 5), empty date fields
+  (run 6), delivery dates named differently from what the handler asked for (run 8), a date object stored as JSON
+  (run 9). Each but the last was fixed in the frame (`templates/rule_app`), not in the generated code, so the next
+  build got it for free; the run 9 one is not fixed. The lesson: the gate's checks call `decide()` with clean facts; the frame's reading of live records is
+  where real tickets fail, and it needs its own checks against recorded live payloads.
+- Sim Hours outages and slow world calls cost more than any bug: runs 2 and 3 produced no score, and in runs 4, 5
+  and 9 most first answers were late. Answering `deferred` within the relay's lease and finishing in the background
+  kept every case exactly once, but late. Retrying world calls with a cut-off (`8f9868e`, `f6fd222`) and keeping
+  one world session per app (`714acbf`) helped; a smoke test against a slow world must not refuse a passing build
+  (`afc4661`, after run 7 released the safe fallback).
+- Records matter as much as the run: a force-pushed product `main` had dropped earlier release commits, which the
+  Final 3 audit found and fixed with per-release tags (CLAIMS G28).

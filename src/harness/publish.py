@@ -91,6 +91,11 @@ class GitHubApp:
         subprocess.run(["git", "-C", str(repo_dir), "push", "--force", url, "HEAD:main"],
                        check=True, capture_output=True, text=True)
 
+    def push_tag(self, repo_dir: Path, name: str, commit: str, tag: str) -> None:
+        url = f"https://x-access-token:{self.token()}@github.com/{self.org}/{name}.git"
+        subprocess.run(["git", "-C", str(repo_dir), "push", url, f"{commit}:refs/tags/{tag}"],
+                       check=True, capture_output=True, text=True, timeout=120)
+
 
 class Publisher:
     """Facade used by the order pipeline. Every method is safe to call with no backend."""
@@ -163,6 +168,33 @@ class Publisher:
         except Exception as e:  # noqa: BLE001
             log.exception("push failed")
             return {"pushed": False, "backend": self.backend, "error": str(e)[:300]}
+
+
+    def tag_release(self, repo_dir: Path, pid: str, commit: str, tag: str) -> dict[str, Any]:
+        """Pin a released commit with its own tag (e.g. 01a28dd9-v1). main is force-pushed when a later run rebuilds
+        the product, which dropped earlier runs' release commits from main (Final 3 audit); a tag keeps every
+        release commit in the remote."""
+        try:
+            if self.gh:
+                self.gh.push_tag(repo_dir, pid, commit, tag)
+            elif self.remote:
+                target = self.remote.replace("{product}", pid) if "{product}" in self.remote else self.remote
+                name = tag if "{product}" in self.remote else f"products/{pid}/{tag}"
+                subprocess.run(["git", "-C", str(repo_dir), "push", target, f"{commit}:refs/tags/{name}"],
+                               check=True, capture_output=True, text=True, timeout=120)
+            else:
+                return {"tagged": False, "backend": "local"}
+            return {"tagged": True, "tag": tag}
+        except subprocess.CalledProcessError as e:
+            log.error("tag push failed: %s", (e.stderr or "")[-500:])
+            return {"tagged": False, "error": (e.stderr or "")[-300:]}
+        except Exception as e:  # noqa: BLE001
+            log.exception("tag push failed")
+            return {"tagged": False, "error": str(e)[:300]}
+
+
+def release_tag(run_id: str | None, version: str) -> str:
+    return f"{(run_id or 'norun')[:8]}-{version}"
 
 
 def describe_backend() -> str:

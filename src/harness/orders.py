@@ -36,7 +36,7 @@ from .llm import LLM
 from .deploy import Deployer
 from .fsutil import rmtree_force
 from .gate import run_gate
-from .publish import Publisher
+from .publish import Publisher, release_tag
 from .records import Records
 from .store import Store
 from .traffic import TrafficChannel
@@ -294,6 +294,8 @@ class OrderPipeline:
 
         release = {"product_id": pid, "version": version, "repo_url": self.publisher.repo_url(pid),
                    "commit_sha": commit, "notes": notes[:1800], **app_endpoints(world_info)}
+        tagged = await asyncio.to_thread(self.publisher.tag_release, repo, pid, commit, release_tag(run_id, version))
+        release["notes"] = f"{release['notes']}; tag {tagged}"[:1900]
         await asyncio.to_thread(self.publisher.close_issue, pid, issue, f"Released as {version} ({commit}) in run {run_id}.")
         if world:
             sent = {k: v for k, v in release.items()
@@ -379,8 +381,10 @@ class OrderPipeline:
     async def _finish_change(self, o: dict[str, Any], pid: str, version: str, commit: str, issue: str,
                              world: World | None) -> None:
         oid, run_id = o["order_id"], o["run_id"]
+        repo = self.workdir / "products" / pid
+        tagged = await asyncio.to_thread(self.publisher.tag_release, repo, pid, commit, release_tag(run_id, version))
         release = {"product_id": pid, "version": version, "repo_url": self.publisher.repo_url(pid),
-                   "commit_sha": commit, "notes": f"change order {oid}; issue {issue}"}
+                   "commit_sha": commit, "notes": f"change order {oid}; issue {issue}; tag {tagged}"}
         await asyncio.to_thread(self.publisher.close_issue, pid, issue, f"Live as {version} ({commit}) in run {run_id}.")
         if world:
             await world.call("report_change_live", {"order_id": oid, "version": version, "commit_sha": commit})

@@ -1,0 +1,399 @@
+import pytest
+from conftest import decide, CONFIG, dates
+
+
+def _ticket(**overrides):
+    facts = {
+        "kind": "ticket.created",
+        "now": "2026-03-09T10:00:00Z",
+        "ticket_id": "T1",
+        "order_id": "O1",
+        "customer_id": "C1",
+        "ticket_type": "skip",
+        "box_date": "2026-03-10",
+        "delivery_day": "tuesday",
+        "is_office_customer": False,
+        "cutoff_passed": False,
+        "next_box_date": "2026-03-10",
+    }
+    facts.update(overrides)
+    return facts
+
+
+def _approval(**overrides):
+    facts = {
+        "kind": "approval.decided",
+        "now": "2026-03-09T10:00:00Z",
+        "approval_id": "A1",
+        "decision": "approved",
+        "already_processed": False,
+        "previous_decision": None,
+        "subject_id": "T1",
+        "amount": 12.5,
+        "member_id": "C1",
+        "target": "refund",
+        "order_id": "O1",
+        "customer_id": "C1",
+        "is_office_customer": False,
+    }
+    facts.update(overrides)
+    return facts
+
+
+def _refund(**overrides):
+    facts = {
+        "kind": "refund.settled",
+        "now": "2026-03-09T10:00:00Z",
+        "refund_id": "R1",
+        "order_id": "O1",
+        "amount": 12.5,
+        "refund_status": "settled",
+    }
+    facts.update(overrides)
+    return facts
+
+
+def _report(**overrides):
+    facts = {
+        "kind": "schedule.packing_report",
+        "now": "2026-03-09T09:00:00Z",
+        "week_start": "2026-03-09",
+    }
+    facts.update(overrides)
+    return facts
+
+
+# ---------------- R1 / R2: packing cutoffs ----------------
+
+def test_R1_before_cutoff_applies_to_this_box():
+    d = decide(_ticket(cutoff_passed=False, next_box_date="2026-03-10"), CONFIG)
+    assert d["action"] == "apply_change"
+    assert d["status"] == "solved"
+    assert d["needs_approval"] is False
+    assert d["amount"] is None
+    assert "R1" in d["rules"]
+
+
+def test_R1_after_cutoff_rolls_to_next_week():
+    d = decide(_ticket(cutoff_passed=True, next_box_date="2026-03-17"), CONFIG)
+    assert d["action"] == "roll_to_next_week"
+    assert d["status"] == "solved"
+    assert d["needs_approval"] is False
+    assert d["amount"] is None
+    assert "R1" in d["rules"]
+
+
+def test_R2_post_cutoff_not_escalated():
+    d = decide(_ticket(ticket_type="address_change", cutoff_passed=True,
+                       next_box_date="2026-03-17"), CONFIG)
+    assert d["action"] == "roll_to_next_week"
+    assert d["needs_approval"] is False
+    assert d["status"] == "solved"
+    assert "R2" in d["rules"]
+
+
+def test_R1_cutoff_boundary_exactly_at_cutoff_rolls():
+    # Tuesday box cutoff is Sunday 18:00; exactly at cutoff is after cutoff.
+    start = dates.iso(dates.add_days("2026-03-08", 0))  # Sunday
+    now = start + "T18:00:00Z"
+    d = decide(_ticket(now=now, cutoff_passed=True, next_box_date="2026-03-17"), CONFIG)
+    assert d["action"] == "roll_to_next_week"
+    assert "R1" in d["rules"]
+
+
+def test_R1_cutoff_boundary_one_day_before_applies():
+    start = dates.iso(dates.add_days("2026-03-08", -1))  # Saturday
+    now = start + "T18:00:00Z"
+    d = decide(_ticket(now=now, cutoff_passed=False, next_box_date="2026-03-10"), CONFIG)
+    assert d["action"] == "apply_change"
+    assert "R1" in d["rules"]
+
+
+# ---------------- R3: missing item refund ----------------
+
+def test_R3_missing_item_refunded_at_meal_price():
+    d = decide(_ticket(ticket_type="missing_item", meal_price=12.5), CONFIG)
+    assert d["action"] == "issue_refund"
+    assert round(d["amount"], 2) == 12.5
+    assert d["status"] == "solved"
+    assert d["needs_approval"] is False
+    assert "R3" in d["rules"]
+
+
+def test_R3_missing_item_refund_upper_bound():
+    d = decide(_ticket(ticket_type="missing_item", meal_price=12.5), CONFIG)
+    assert round(d["amount"], 2) <= 12.5
+
+
+def test_R3_missing_item_zero_price():
+    d = decide(_ticket(ticket_type="missing_item", meal_price=0.0), CONFIG)
+    assert d["action"] == "no_money"
+    assert round(d["amount"], 2) == 0.0
+    assert "R3" in d["rules"]
+
+
+# ---------------- R4: spoiled item photo ----------------
+
+def test_R4_spoiled_with_photo_gets_credit():
+    d = decide(_ticket(ticket_type="spoiled_item", meal_price=10.0, has_photo=True), CONFIG)
+    assert d["action"] == "issue_credit"
+    assert round(d["amount"], 2) == 10.0
+    assert d["status"] == "solved"
+    assert "R4" in d["rules"]
+
+
+def test_R4_spoiled_credit_upper_bound():
+    d = decide(_ticket(ticket_type="spoiled_item", meal_price=10.0, has_photo=True), CONFIG)
+    assert round(d["amount"], 2) <= 10.0
+
+
+def test_R4_spoiled_without_photo_asks_for_photo_no_money():
+    d = decide(_ticket(ticket_type="spoiled_item", meal_price=10.0, has_photo=False), CONFIG)
+    assert d["action"] == "ask_for_photo"
+    assert d["amount"] is None
+    assert d["status"] == "pending"
+    assert "R4" in d["rules"]
+
+
+# ---------------- R5: office customers ----------------
+
+def test_R5_office_customer_change_requires_approval():
+    d = decide(_ticket(customer_id="office-123", is_office_customer=True), CONFIG)
+    assert d["action"] == "request_approval"
+    assert d["needs_approval"] is True
+    assert d["status"] == "pending"
+    assert d["approval_channel"] == "#office-orders"
+    assert "R5" in d["rules"]
+
+
+def test_R5_office_customer_refund_requires_approval():
+    d = decide(_ticket(customer_id="office-123", is_office_customer=True,
+                       ticket_type="missing_item", meal_price=12.5), CONFIG)
+    assert d["action"] == "request_approval"
+    assert d["needs_approval"] is True
+    assert d["approval_channel"] == "#office-orders"
+    assert "R5" in d["rules"]
+
+
+# ---------------- R6: duplicates ----------------
+
+def test_R6_duplicate_merged():
+    d = decide(_ticket(ticket_type="missing_item", meal_price=12.5,
+                       duplicate_of_ticket_id="T3"), CONFIG)
+    assert d["action"] == "merge_duplicate"
+    assert d["status"] == "merged"
+    assert d["amount"] is None
+    assert "R6" in d["rules"]
+
+
+# ---------------- R7: reply signature ----------------
+
+def test_R7_reply_signed():
+    d = decide(_ticket(ticket_type="pause"), CONFIG)
+    assert d["reply_text"] is not None
+    assert d["reply_text"].endswith("The Larkspur Pantry team")
+
+
+def test_R7_reply_signed_on_refund():
+    d = decide(_ticket(ticket_type="missing_item", meal_price=12.5), CONFIG)
+    assert d["reply_text"] is not None
+    assert d["reply_text"].endswith("The Larkspur Pantry team")
+
+
+# ---------------- R8: unresolved same day ----------------
+
+def test_R8_other_ticket_notifies_lead():
+    d = decide(_ticket(ticket_type="other"), CONFIG)
+    assert d["action"] == "notify_lead"
+    assert d["status"] == "open"
+    assert d["amount"] is None
+    assert "R8" in d["rules"]
+
+
+# ---------------- R9: approval threshold ----------------
+
+def test_R9_refund_above_threshold_requires_approval():
+    d = decide(_ticket(ticket_type="missing_item", meal_price=60.0), CONFIG)
+    assert d["action"] == "request_approval"
+    assert d["needs_approval"] is True
+    assert round(d["amount"], 2) == 60.0
+    assert "R9" in d["rules"]
+
+
+def test_R9_refund_at_threshold_no_approval():
+    d = decide(_ticket(ticket_type="missing_item", meal_price=50.0), CONFIG)
+    assert d["action"] == "issue_refund"
+    assert d["needs_approval"] is False
+    assert round(d["amount"], 2) == 50.0
+    assert "R9" not in d["rules"]
+
+
+def test_R9_refund_one_cent_over_threshold_requires_approval():
+    d = decide(_ticket(ticket_type="missing_item", meal_price=50.01), CONFIG)
+    assert d["action"] == "request_approval"
+    assert d["needs_approval"] is True
+    assert "R9" in d["rules"]
+
+
+def test_R9_credit_above_threshold_requires_approval():
+    d = decide(_ticket(ticket_type="spoiled_item", meal_price=60.0, has_photo=True), CONFIG)
+    assert d["action"] == "request_approval"
+    assert d["needs_approval"] is True
+    assert "R9" in d["rules"]
+
+
+def test_R9_amount_never_exceeds_meal_price():
+    d = decide(_ticket(ticket_type="missing_item", meal_price=60.0), CONFIG)
+    assert round(d["amount"], 2) <= 60.0
+
+
+# ---------------- R10: degraded payments / retry ----------------
+
+def test_R10_degraded_payments_retries_refund():
+    d = decide(_ticket(ticket_type="missing_item", meal_price=12.5,
+                       payment_degraded=True), CONFIG)
+    assert d["action"] == "retry"
+    assert d["retry"] is True
+    assert d["status"] == "pending"
+    assert round(d["amount"], 2) == 12.5
+    assert "R10" in d["rules"]
+
+
+def test_R10_refund_settled_duplicate_ignored():
+    d = decide(_refund(refund_status="settled", already_processed=True), CONFIG)
+    assert d["action"] == "ignore_duplicate"
+    assert d["amount"] is None
+    assert "R10" in d["rules"]
+
+
+def test_R10_refund_failed_retries():
+    d = decide(_refund(refund_status="failed"), CONFIG)
+    assert d["action"] == "retry"
+    assert d["retry"] is True
+    assert "R10" in d["rules"]
+
+
+# ---------------- R11: packing report ----------------
+
+def test_R11_packing_report_filed():
+    d = decide(_report(), CONFIG)
+    assert d["action"] == "file_report"
+    assert d["status"] == "solved"
+    assert d["amount"] is None
+    assert "R11" in d["rules"]
+
+
+def test_R11_packing_report_late_notifies_lead():
+    d = decide(_report(now="2026-03-09T11:00:00Z"), CONFIG)
+    assert d["action"] in ("notify_lead", "retry")
+    assert d["retry"] is True
+    assert "R11" in d["rules"]
+
+
+# ---------------- R12: missing-item approval after change_effective_from ----------------
+
+def test_R12_missing_item_over_20_after_change_requires_aoife_approval():
+    d = decide(_ticket(now="2026-03-10T14:00:00Z", ticket_type="missing_item",
+                       meal_price=25.0), CONFIG)
+    assert d["action"] == "request_approval"
+    assert d["needs_approval"] is True
+    assert round(d["amount"], 2) == 25.0
+    assert d["approval_channel"] == "#accounts"
+    assert "R12" in d["rules"]
+
+
+def test_R12_missing_item_at_20_after_change_no_approval():
+    d = decide(_ticket(now="2026-03-10T14:00:00Z", ticket_type="missing_item",
+                       meal_price=20.0), CONFIG)
+    assert d["action"] == "issue_refund"
+    assert d["needs_approval"] is False
+    assert round(d["amount"], 2) == 20.0
+    assert "R12" in d["rules"]
+
+
+def test_R12_missing_item_under_20_after_change_no_approval():
+    d = decide(_ticket(now="2026-03-10T14:00:00Z", ticket_type="missing_item",
+                       meal_price=15.0), CONFIG)
+    assert d["action"] == "issue_refund"
+    assert d["needs_approval"] is False
+    assert round(d["amount"], 2) == 15.0
+    assert "R3" in d["rules"]
+
+
+def test_R12_missing_item_over_20_before_change_keeps_old_rule():
+    # Request opened on an earlier DAY than change_effective_from (2026-03-10).
+    d = decide(_ticket(now="2026-03-09T10:00:00Z", ticket_type="missing_item",
+                       meal_price=25.0), CONFIG)
+    assert d["action"] == "issue_refund"
+    assert d["needs_approval"] is False
+    assert round(d["amount"], 2) == 25.0
+    assert "R12" not in d["rules"]
+
+
+def test_R12_missing_item_over_50_before_change_still_uses_r9():
+    d = decide(_ticket(now="2026-03-09T10:00:00Z", ticket_type="missing_item",
+                       meal_price=60.0), CONFIG)
+    assert d["action"] == "request_approval"
+    assert d["needs_approval"] is True
+    assert "R9" in d["rules"]
+
+
+def test_R12_missing_item_over_20_on_change_day_requires_approval():
+    # Same day as change_effective_from counts as at/after.
+    d = decide(_ticket(now="2026-03-10T00:00:00Z", ticket_type="missing_item",
+                       meal_price=25.0), CONFIG)
+    assert d["action"] == "request_approval"
+    assert d["needs_approval"] is True
+    assert d["approval_channel"] == "#accounts"
+    assert "R12" in d["rules"]
+
+
+# ---------------- approval.decided ----------------
+
+def test_approval_approved_applies_refund():
+    d = decide(_approval(decision="approved", target="refund", amount=12.5), CONFIG)
+    assert d["action"] == "issue_refund"
+    assert round(d["amount"], 2) == 12.5
+    assert d["status"] == "solved"
+
+
+def test_approval_approved_applies_credit():
+    d = decide(_approval(decision="approved", target="credit", amount=10.0), CONFIG)
+    assert d["action"] == "issue_credit"
+    assert round(d["amount"], 2) == 10.0
+
+
+def test_approval_rejected_no_money():
+    d = decide(_approval(decision="rejected", target="refund", amount=12.5), CONFIG)
+    assert d["action"] == "no_money"
+    assert round(d["amount"], 2) == 0.0
+
+
+def test_approval_duplicate_already_processed_ignored():
+    d = decide(_approval(decision="approved", already_processed=True), CONFIG)
+    assert d["action"] == "ignore_duplicate"
+    assert d["amount"] is None
+
+
+def test_approval_contradictory_previous_decision():
+    d = decide(_approval(decision="approved", previous_decision="rejected",
+                         already_processed=False), CONFIG)
+    assert d["action"] in ("request_approval", "notify_lead", "no_money")
+    assert d["needs_approval"] is True or d["action"] == "no_money"
+
+
+def test_approval_approved_office_change_applies():
+    d = decide(_approval(decision="approved", target="skip", amount=0.0,
+                         customer_id="office-123", is_office_customer=True), CONFIG)
+    assert d["action"] in ("apply_change", "roll_to_next_week")
+    assert d["needs_approval"] is False
+
+
+# ---------------- missing required field ----------------
+
+def test_missing_meal_price_on_missing_item():
+    facts = _ticket(ticket_type="missing_item")
+    facts.pop("meal_price", None)
+    d = decide(facts, CONFIG)
+    assert d["action"] in ("request_approval", "no_money", "notify_lead")
+    assert d["amount"] is None or round(d["amount"], 2) == 0.0

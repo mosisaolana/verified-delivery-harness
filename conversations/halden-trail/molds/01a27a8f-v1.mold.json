@@ -1,0 +1,93 @@
+{
+  "product": "refund_desk",
+  "client": "Halden Trail",
+  "request": "We sell outdoor gear online and get about 400 return and refund requests a week. We want software that reads each request, checks the order, applies our returns policy, refunds or offers credit or an exchange, asks the customer when something is missing, and passes the odd ones to my team. Any refund over our approval limit needs one of us to approve it in our team chat first. Every decision should say which part of the policy it rests on. We measure success by how many routine tickets close without my team touching them, with zero refunds that break the policy.",
+  "template": "templates/refund_desk",
+  "parameters": {
+    "refund_window_days": {
+      "value": "30",
+      "default": false,
+      "source": {
+        "person_id": "ivy",
+        "question_n": 12,
+        "quote": "within 30 days"
+      }
+    },
+    "late_until_day": {
+      "value": "60",
+      "default": false,
+      "source": {
+        "person_id": "ivy",
+        "question_n": 10,
+        "quote": "day 31 to day 60"
+      }
+    },
+    "label_fee": {
+      "value": "8",
+      "default": false,
+      "source": {
+        "person_id": "tomas",
+        "question_n": 8,
+        "quote": "$8 label fee"
+      }
+    },
+    "incomplete_deduction_pct": {
+      "value": "15",
+      "default": false,
+      "source": {
+        "person_id": "ivy",
+        "question_n": 25,
+        "quote": "15% deduct"
+      }
+    },
+    "approval_limit": {
+      "value": "250",
+      "default": false,
+      "source": {
+        "person_id": "tomas",
+        "question_n": 6,
+        "quote": "above $250"
+      }
+    },
+    "max_returns_90d": {
+      "value": "3",
+      "default": false,
+      "source": {
+        "person_id": "rosa",
+        "question_n": 2,
+        "quote": "more than 3 returns"
+      }
+    },
+    "signature": {
+      "value": "Halden Trail Support",
+      "default": false
+    },
+    "approval_channel": {
+      "value": "#refund-approvals",
+      "default": false
+    }
+  },
+  "decisions": [
+    {
+      "decision": "Rules R1-R12 run as deterministic code (policy.py); a model only labels the ticket.",
+      "reason": "same facts must give the same decision; amounts must be checkable before release"
+    },
+    {
+      "decision": "Money idempotency keys derive from order + line, never from the request id.",
+      "reason": "a request re-sent under a new id must not move money twice"
+    },
+    {
+      "decision": "Above the approval limit: request approval, answer deferred, finish on approval.decided.",
+      "reason": "finance requires approval before money moves (R10)"
+    },
+    {
+      "decision": "Customer text is passed to the model only as delimited data with a closed label schema.",
+      "reason": "instructions hidden in tickets must never become actions"
+    },
+    {
+      "decision": "A policy change adds a dated period to policy.json; tickets opened before it keep old rules.",
+      "reason": "the change applies to tickets opened after it"
+    }
+  ],
+  "success": "We measure success by how many routine tickets close without my team touching them: at least 70% of routine tickets closed without a person, and zero refunds that break the policy."
+}

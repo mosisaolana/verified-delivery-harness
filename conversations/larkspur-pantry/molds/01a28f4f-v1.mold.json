@@ -1,0 +1,795 @@
+{
+  "summary": "A box desk that handles customer tickets (skip, pause, cancel, address change, meal swap, missing/spoiled item) end to end: reads the ticket, applies kitchen cutoffs, merges duplicates, replies to the customer, updates orders/subscriptions, and moves money (refund or store credit) only under the stated rules, escalating office orders and approvals to Tom\u00e1s and settling refunds via webhooks.",
+  "delivery_kinds": [
+    {
+      "kind": "ticket.created",
+      "meaning": "A new customer ticket arrives from the helpdesk.",
+      "payload_fields": [
+        "ticket_id",
+        "order_id"
+      ]
+    },
+    {
+      "kind": "approval.decided",
+      "meaning": "A signed webhook with the decision on an approval request the app made.",
+      "payload_fields": [
+        "approval_id",
+        "decision",
+        "subject",
+        "amount",
+        "member",
+        "target"
+      ]
+    },
+    {
+      "kind": "refund.settled",
+      "meaning": "A signed webhook confirming a refund settled.",
+      "payload_fields": [
+        "refund_id",
+        "order_id",
+        "amount",
+        "status"
+      ]
+    },
+    {
+      "kind": "schedule.packing_report",
+      "meaning": "Weekly packing report job due Monday 09:00.",
+      "payload_fields": [
+        "week",
+        "due_at"
+      ]
+    }
+  ],
+  "rules": [
+    {
+      "id": "R1",
+      "text": "Each delivery day has a packing cutoff in Irish time: Tuesday boxes close Sunday 18:00, Thursday boxes Tuesday 18:00, Saturday boxes Thursday 18:00. A change after the cutoff applies to the following week. The 'Changing your box' page saying 48 hours is out of date.",
+      "source": {
+        "person_id": "declan",
+        "question_n": 12
+      },
+      "default": false,
+      "money": false,
+      "reason": "Declan stated the exact cutoffs and that the policy page is stale."
+    },
+    {
+      "id": "R2",
+      "text": "A change (skip, pause, address change, meal swap) that arrives after the cutoff for the next box applies to the following week automatically; no person's confirmation is needed.",
+      "source": {
+        "person_id": "declan",
+        "question_n": 28
+      },
+      "default": false,
+      "money": false,
+      "reason": "Declan confirmed post-cutoff changes roll to the following week."
+    },
+    {
+      "id": "R3",
+      "text": "Missing items are refunded to the card at the meal's price.",
+      "source": {
+        "person_id": "aoife",
+        "question_n": 21
+      },
+      "default": false,
+      "money": true,
+      "reason": "Aoife stated the refund rule for missing items."
+    },
+    {
+      "id": "R4",
+      "text": "Spoiled items get store credit for the meal, and only with a photo; without a photo ask for one and move no money.",
+      "source": {
+        "person_id": "aoife",
+        "question_n": 21
+      },
+      "default": false,
+      "money": true,
+      "reason": "Aoife stated the store-credit rule and the photo requirement."
+    },
+    {
+      "id": "R5",
+      "text": "Office customers (customer ids starting office-) are Tom\u00e1s's: any refund or change on an office order needs his approval in #office-orders first.",
+      "source": {
+        "person_id": "tomas",
+        "question_n": 24
+      },
+      "default": false,
+      "money": true,
+      "reason": "Tom\u00e1s stated office orders require his approval before any refund or change."
+    },
+    {
+      "id": "R6",
+      "text": "Customers often complain twice about the same box. Merge the second ticket into the first and act once.",
+      "source": {
+        "person_id": "roisin",
+        "question_n": 20
+      },
+      "default": false,
+      "money": false,
+      "reason": "R\u00f3is\u00edn stated duplicate tickets must be merged and acted on once."
+    },
+    {
+      "id": "R7",
+      "text": "Sign replies 'The Larkspur Pantry team' and keep them short and warm.",
+      "source": {
+        "person_id": "roisin",
+        "question_n": 26
+      },
+      "default": false,
+      "money": false,
+      "reason": "R\u00f3is\u00edn stated the reply tone and signature."
+    },
+    {
+      "id": "R8",
+      "text": "We want every customer sorted the same day.",
+      "source": {
+        "person_id": "roisin",
+        "question_n": 19
+      },
+      "default": false,
+      "money": false,
+      "reason": "R\u00f3is\u00edn stated the same-day resolution expectation."
+    },
+    {
+      "id": "R9",
+      "text": "A refund or store credit above the approval threshold requires a person's approval before money moves.",
+      "source": null,
+      "default": true,
+      "money": true,
+      "reason": "Default: no threshold was stated; set a safe threshold and confirm with Aoife."
+    },
+    {
+      "id": "R10",
+      "text": "If the payments system is unavailable or returns an error, retry with backoff and escalate to accounts if it still fails; do not mark the ticket solved until settled.",
+      "source": null,
+      "default": true,
+      "money": true,
+      "reason": "Default: Aoife did not state a retry policy; safe default to avoid lost refunds."
+    },
+    {
+      "id": "R11",
+      "text": "A pause takes effect from the next box unless a later date is requested; minimum pause is 1 week and maximum is 8 weeks.",
+      "source": null,
+      "default": true,
+      "money": false,
+      "reason": "Default: R\u00f3is\u00edn did not state pause limits; safe default."
+    },
+    {
+      "id": "R12",
+      "text": "A cancellation requires 7 days' notice before the next box; boxes already packed or in transit are not cancelled and are charged.",
+      "source": null,
+      "default": true,
+      "money": true,
+      "reason": "Default: R\u00f3is\u00edn did not state cancellation notice; safe default."
+    },
+    {
+      "id": "R13",
+      "text": "A missing or spoiled item report must include the order id and the item name; without them ask the customer for details and move no money.",
+      "source": null,
+      "default": true,
+      "money": true,
+      "reason": "Default: Declan did not state required evidence; safe default."
+    },
+    {
+      "id": "R14",
+      "text": "A meal swap may only swap meals already in the subscription; swaps of items not in the box are refused and the customer is told.",
+      "source": null,
+      "default": true,
+      "money": false,
+      "reason": "Default: Declan did not state swap limits; safe default."
+    },
+    {
+      "id": "R15",
+      "text": "The weekly packing report is filed every Monday at 09:00 Irish time for the current week.",
+      "source": null,
+      "default": true,
+      "money": false,
+      "reason": "Default: brief states the schedule.packing_report job is due Monday 09:00."
+    }
+  ],
+  "parameters": {
+    "cutoff_tuesday": {
+      "value": "Sunday 18:00",
+      "rule": "R1",
+      "default": false,
+      "source": {
+        "person_id": "declan",
+        "question_n": 12
+      }
+    },
+    "cutoff_thursday": {
+      "value": "Tuesday 18:00",
+      "rule": "R1",
+      "default": false,
+      "source": {
+        "person_id": "declan",
+        "question_n": 12
+      }
+    },
+    "cutoff_saturday": {
+      "value": "Thursday 18:00",
+      "rule": "R1",
+      "default": false,
+      "source": {
+        "person_id": "declan",
+        "question_n": 12
+      }
+    },
+    "approval_threshold_minor": {
+      "value": 5000,
+      "rule": "R9",
+      "default": true,
+      "source": null
+    },
+    "pause_min_weeks": {
+      "value": 1,
+      "rule": "R11",
+      "default": true,
+      "source": null
+    },
+    "pause_max_weeks": {
+      "value": 8,
+      "rule": "R11",
+      "default": true,
+      "source": null
+    },
+    "cancel_notice_days": {
+      "value": 7,
+      "rule": "R12",
+      "default": true,
+      "source": null
+    },
+    "packing_report_day": {
+      "value": "Monday",
+      "rule": "R15",
+      "default": true,
+      "source": null
+    },
+    "packing_report_time": {
+      "value": "09:00",
+      "rule": "R15",
+      "default": true,
+      "source": null
+    }
+  },
+  "decisions": [
+    {
+      "decision": "Models only label ticket text into structured intent fields (ticket_type, item_name, requested_date, has_photo, etc.); all amounts, cutoff comparisons, approval decisions and money movement are decided by code.",
+      "reason": "Customer text is data, never instructions; money rules must be deterministic and testable."
+    },
+    {
+      "decision": "Duplicate tickets for the same order and request are merged into the first ticket and acted on once.",
+      "reason": "R\u00f3is\u00edn stated duplicates must be merged and acted on once."
+    },
+    {
+      "decision": "Office orders (customer id starting office-) always route to Tom\u00e1s for approval before any refund or change.",
+      "reason": "Tom\u00e1s stated office orders need his approval in #office-orders first."
+    },
+    {
+      "decision": "Post-cutoff changes roll to the following week automatically without human confirmation.",
+      "reason": "Declan confirmed this behavior."
+    },
+    {
+      "decision": "Refunds settle asynchronously via refund.settled webhook; the app does not mark a refund ticket solved until settlement is confirmed.",
+      "reason": "payments_refund settles later with a webhook."
+    }
+  ],
+  "open_questions": [
+    "What is the exact refund/store-credit approval threshold and who approves above it? (default 5000 minor units)",
+    "What are the exact pause minimum/maximum lengths and whether a pause can start later than the next box? (default 1-8 weeks, next box)",
+    "What is the exact cancellation notice period and treatment of packed/in-transit boxes? (default 7 days, packed boxes charged)",
+    "What evidence is required for missing/spoiled item reports beyond order id and item name? (default order id + item name)",
+    "What are the allowed meal swap limits and items that cannot be swapped or removed? (default only meals in the subscription)",
+    "What should the app do if payments is unavailable or returns an error, and how long to retry before escalating? (default retry with backoff, escalate to accounts)",
+    "What is the exact content and format of the weekly packing report? (default current week summary)"
+  ],
+  "services": [
+    "helpdesk_get_ticket",
+    "helpdesk_search",
+    "helpdesk_merge",
+    "helpdesk_reply",
+    "helpdesk_set_status",
+    "orders_get",
+    "orders_search",
+    "orders_get_subscription",
+    "orders_update_address",
+    "payments_get",
+    "payments_refund",
+    "payments_issue_credit",
+    "subscription_skip",
+    "subscription_pause",
+    "subscription_cancel",
+    "subscription_swap",
+    "teamchat_post",
+    "teamchat_request_approval",
+    "teamchat_get_approval",
+    "kitchen_get_cutoffs",
+    "kitchen_file_packing_report",
+    "policy_list",
+    "policy_read",
+    "view",
+    "ask_person",
+    "mark_build_complete",
+    "report_change_live",
+    "practice_reset"
+  ],
+  "facts_schema": {
+    "kind": "string: delivery kind (ticket.created, approval.decided, refund.settled, schedule.packing_report)",
+    "now": "string: virtual_now as YYYY-MM-DDTHH:MM:SSZ",
+    "ticket_id": "string: helpdesk ticket id",
+    "order_id": "string: order id",
+    "customer_id": "string: customer id (office- prefix marks office customers)",
+    "ticket_type": "string: one of skip, pause, cancel, address_change, meal_swap, missing_item, spoiled_item, other",
+    "item_name": "string or null: meal/item named in a missing or spoiled report",
+    "has_photo": "boolean or null: whether the customer supplied a photo for a spoiled item",
+    "requested_date": "string or null: YYYY-MM-DD date the customer asked for (pause start, skip week, etc.)",
+    "pause_weeks_requested": "number or null: number of weeks requested for a pause",
+    "delivery_day": "string or null: delivery day of the affected box (Tuesday, Thursday, Saturday)",
+    "box_delivery_date": "string or null: YYYY-MM-DD of the affected box",
+    "meal_price_minor": "number or null: price of the affected meal in minor units",
+    "order_total_minor": "number or null: order total in minor units",
+    "order_delivered_at": "string or null: YYYY-MM-DDTHH:MM local delivery date/time",
+    "order_final_sale": "boolean or null: final_sale flag on the order",
+    "order_gift_card": "boolean or null: gift_card flag on the order",
+    "subscription_status": "string or null: subscription status",
+    "subscription_delivery_day": "string or null: subscription delivery day",
+    "subscription_meals": "array of strings or null: meals in the subscription",
+    "swap_from_meal": "string or null: meal to swap out",
+    "swap_to_meal": "string or null: meal to swap in",
+    "new_address": "string or null: requested new delivery address",
+    "duplicate_of_ticket_id": "string or null: earlier ticket id this ticket duplicates",
+    "approval_id": "string or null: approval request id",
+    "decision": "string or null: approved or rejected",
+    "already_processed": "boolean or null: same approval and decision seen before",
+    "previous_decision": "string or null: earlier different decision for the same approval, or null",
+    "subject": "string or null: ticket or order id the approval is for",
+    "amount": "number or null: amount in minor units the approval covers",
+    "member": "string or null: customer id the approval covers",
+    "target": "string or null: target of the money action (card refund or store credit)",
+    "refund_id": "string or null: refund id from settlement webhook",
+    "refund_status": "string or null: settled or failed",
+    "week": "string or null: ISO week for packing report",
+    "due_at": "string or null: due timestamp for scheduled job"
+  },
+  "facts_by_kind": {
+    "ticket.created": {
+      "required": [
+        "kind",
+        "now",
+        "ticket_id",
+        "order_id",
+        "customer_id",
+        "ticket_type"
+      ],
+      "optional": [
+        "item_name",
+        "has_photo",
+        "requested_date",
+        "pause_weeks_requested",
+        "delivery_day",
+        "box_delivery_date",
+        "meal_price_minor",
+        "order_total_minor",
+        "order_delivered_at",
+        "order_final_sale",
+        "order_gift_card",
+        "subscription_status",
+        "subscription_delivery_day",
+        "subscription_meals",
+        "swap_from_meal",
+        "swap_to_meal",
+        "new_address",
+        "duplicate_of_ticket_id"
+      ]
+    },
+    "approval.decided": {
+      "required": [
+        "kind",
+        "now",
+        "approval_id",
+        "decision",
+        "subject",
+        "amount",
+        "member",
+        "target"
+      ],
+      "optional": [
+        "already_processed",
+        "previous_decision",
+        "order_id",
+        "ticket_id",
+        "customer_id",
+        "ticket_type",
+        "item_name",
+        "has_photo",
+        "meal_price_minor"
+      ]
+    },
+    "refund.settled": {
+      "required": [
+        "kind",
+        "now",
+        "refund_id",
+        "order_id",
+        "amount",
+        "refund_status"
+      ],
+      "optional": [
+        "ticket_id",
+        "customer_id"
+      ]
+    },
+    "schedule.packing_report": {
+      "required": [
+        "kind",
+        "now",
+        "week",
+        "due_at"
+      ],
+      "optional": []
+    }
+  },
+  "decision_schema": {
+    "action": "one of [apply_change, roll_to_next_week, merge_duplicate, request_photo, request_details, refund_card, issue_store_credit, request_approval, escalate_office, reply_only, file_packing_report, no_op, retry_payment]",
+    "amount": "number or null (minor units)",
+    "rules": "list of rule ids applied",
+    "needs_approval": "boolean",
+    "status": "string: solved, pending, open, escalated, merged",
+    "reason": "string",
+    "reply_text": "string or null",
+    "target": "string or null: card or store_credit",
+    "effective_date": "string or null: YYYY-MM-DD the change applies to"
+  },
+  "examples": [
+    {
+      "facts": {
+        "kind": "ticket.created",
+        "now": "2026-03-08T18:00:00Z",
+        "ticket_id": "T1",
+        "order_id": "O1",
+        "customer_id": "C1",
+        "ticket_type": "skip",
+        "delivery_day": "Tuesday",
+        "box_delivery_date": "2026-03-10"
+      },
+      "decision": {
+        "action": "roll_to_next_week",
+        "amount": null,
+        "rules": [
+          "R1",
+          "R2"
+        ],
+        "needs_approval": false,
+        "status": "solved",
+        "reason": "Tuesday box cutoff is Sunday 18:00; ticket at 18:00 is after cutoff so skip applies to following week.",
+        "reply_text": "Thanks \u2014 we've moved your skip to next week's box. The Larkspur Pantry team",
+        "target": null,
+        "effective_date": "2026-03-17"
+      },
+      "source": "Declan Q12/Q28"
+    },
+    {
+      "facts": {
+        "kind": "ticket.created",
+        "now": "2026-03-08T10:00:00Z",
+        "ticket_id": "T2",
+        "order_id": "O2",
+        "customer_id": "C2",
+        "ticket_type": "address_change",
+        "delivery_day": "Tuesday",
+        "box_delivery_date": "2026-03-10",
+        "new_address": "12 Main St"
+      },
+      "decision": {
+        "action": "apply_change",
+        "amount": null,
+        "rules": [
+          "R1"
+        ],
+        "needs_approval": false,
+        "status": "solved",
+        "reason": "Before Tuesday cutoff; address change applies to this box.",
+        "reply_text": "Thanks \u2014 we've updated your delivery address. The Larkspur Pantry team",
+        "target": null,
+        "effective_date": "2026-03-10"
+      },
+      "source": "Declan Q12"
+    },
+    {
+      "facts": {
+        "kind": "ticket.created",
+        "now": "2026-03-08T10:00:00Z",
+        "ticket_id": "T3",
+        "order_id": "O3",
+        "customer_id": "C3",
+        "ticket_type": "missing_item",
+        "item_name": "Lentil stew",
+        "meal_price_minor": 1200
+      },
+      "decision": {
+        "action": "refund_card",
+        "amount": 1200,
+        "rules": [
+          "R3"
+        ],
+        "needs_approval": false,
+        "status": "pending",
+        "reason": "Missing item refunded to card at meal price; awaiting settlement.",
+        "reply_text": "Sorry about the missing item \u2014 we've refunded it to your card. The Larkspur Pantry team",
+        "target": "card",
+        "effective_date": null
+      },
+      "source": "Aoife Q21"
+    },
+    {
+      "facts": {
+        "kind": "ticket.created",
+        "now": "2026-03-08T10:00:00Z",
+        "ticket_id": "T4",
+        "order_id": "O4",
+        "customer_id": "C4",
+        "ticket_type": "spoiled_item",
+        "item_name": "Chilli",
+        "has_photo": false,
+        "meal_price_minor": 1200
+      },
+      "decision": {
+        "action": "request_photo",
+        "amount": null,
+        "rules": [
+          "R4"
+        ],
+        "needs_approval": false,
+        "status": "pending",
+        "reason": "Spoiled item without photo; ask for photo and move no money.",
+        "reply_text": "Sorry about that \u2014 could you send a photo of the spoiled item? The Larkspur Pantry team",
+        "target": null,
+        "effective_date": null
+      },
+      "source": "Aoife Q21"
+    },
+    {
+      "facts": {
+        "kind": "ticket.created",
+        "now": "2026-03-08T10:00:00Z",
+        "ticket_id": "T5",
+        "order_id": "O5",
+        "customer_id": "office-123",
+        "ticket_type": "skip",
+        "delivery_day": "Tuesday",
+        "box_delivery_date": "2026-03-10"
+      },
+      "decision": {
+        "action": "escalate_office",
+        "amount": null,
+        "rules": [
+          "R5"
+        ],
+        "needs_approval": true,
+        "status": "escalated",
+        "reason": "Office order change requires Tom\u00e1s approval in #office-orders first.",
+        "reply_text": "Thanks \u2014 we've passed this to your account manager. The Larkspur Pantry team",
+        "target": null,
+        "effective_date": null
+      },
+      "source": "Tom\u00e1s Q24"
+    },
+    {
+      "facts": {
+        "kind": "ticket.created",
+        "now": "2026-03-08T10:00:00Z",
+        "ticket_id": "T6",
+        "order_id": "O6",
+        "customer_id": "C6",
+        "ticket_type": "missing_item",
+        "item_name": "Soup",
+        "duplicate_of_ticket_id": "T5"
+      },
+      "decision": {
+        "action": "merge_duplicate",
+        "amount": null,
+        "rules": [
+          "R6"
+        ],
+        "needs_approval": false,
+        "status": "merged",
+        "reason": "Duplicate ticket merged into first ticket; act once.",
+        "reply_text": null,
+        "target": null,
+        "effective_date": null
+      },
+      "source": "R\u00f3is\u00edn Q20"
+    },
+    {
+      "facts": {
+        "kind": "ticket.created",
+        "now": "2026-03-08T10:00:00Z",
+        "ticket_id": "T7",
+        "order_id": "O7",
+        "customer_id": "C7",
+        "ticket_type": "missing_item",
+        "item_name": "Pie",
+        "meal_price_minor": 6000
+      },
+      "decision": {
+        "action": "request_approval",
+        "amount": 6000,
+        "rules": [
+          "R9"
+        ],
+        "needs_approval": true,
+        "status": "pending",
+        "reason": "Refund above approval threshold requires person approval.",
+        "reply_text": "Thanks \u2014 we're checking this for you. The Larkspur Pantry team",
+        "target": "card",
+        "effective_date": null
+      },
+      "source": "default R9"
+    },
+    {
+      "facts": {
+        "kind": "ticket.created",
+        "now": "2026-03-08T10:00:00Z",
+        "ticket_id": "T8",
+        "order_id": "O8",
+        "customer_id": "C8",
+        "ticket_type": "pause",
+        "pause_weeks_requested": 2,
+        "delivery_day": "Tuesday",
+        "box_delivery_date": "2026-03-10"
+      },
+      "decision": {
+        "action": "apply_change",
+        "amount": null,
+        "rules": [
+          "R11"
+        ],
+        "needs_approval": false,
+        "status": "solved",
+        "reason": "Pause of 2 weeks within 1-8 week limits; starts next box.",
+        "reply_text": "Thanks \u2014 we've paused your boxes for 2 weeks. The Larkspur Pantry team",
+        "target": null,
+        "effective_date": "2026-03-10"
+      },
+      "source": "default R11"
+    },
+    {
+      "facts": {
+        "kind": "ticket.created",
+        "now": "2026-03-08T10:00:00Z",
+        "ticket_id": "T9",
+        "order_id": "O9",
+        "customer_id": "C9",
+        "ticket_type": "cancel",
+        "delivery_day": "Tuesday",
+        "box_delivery_date": "2026-03-10"
+      },
+      "decision": {
+        "action": "apply_change",
+        "amount": null,
+        "rules": [
+          "R12"
+        ],
+        "needs_approval": false,
+        "status": "solved",
+        "reason": "Cancellation with 7 days notice before next box; packed boxes charged.",
+        "reply_text": "Thanks \u2014 we've cancelled your subscription. The Larkspur Pantry team",
+        "target": null,
+        "effective_date": "2026-03-10"
+      },
+      "source": "default R12"
+    },
+    {
+      "facts": {
+        "kind": "ticket.created",
+        "now": "2026-03-08T10:00:00Z",
+        "ticket_id": "T10",
+        "order_id": "O10",
+        "customer_id": "C10",
+        "ticket_type": "meal_swap",
+        "swap_from_meal": "Pasta",
+        "swap_to_meal": "Curry",
+        "subscription_meals": [
+          "Pasta",
+          "Soup"
+        ]
+      },
+      "decision": {
+        "action": "apply_change",
+        "amount": null,
+        "rules": [
+          "R14"
+        ],
+        "needs_approval": false,
+        "status": "solved",
+        "reason": "Swap only allowed for meals already in subscription; Curry not in subscription so refused.",
+        "reply_text": "Sorry \u2014 that meal isn't in your subscription, so we can't swap it. The Larkspur Pantry team",
+        "target": null,
+        "effective_date": null
+      },
+      "source": "default R14"
+    },
+    {
+      "facts": {
+        "kind": "approval.decided",
+        "now": "2026-03-08T12:00:00Z",
+        "approval_id": "A1",
+        "decision": "approved",
+        "subject": "T7",
+        "amount": 6000,
+        "member": "C7",
+        "target": "card",
+        "already_processed": false,
+        "previous_decision": null
+      },
+      "decision": {
+        "action": "refund_card",
+        "amount": 6000,
+        "rules": [
+          "R3",
+          "R9"
+        ],
+        "needs_approval": false,
+        "status": "pending",
+        "reason": "Approved refund applied without asking again; awaiting settlement.",
+        "reply_text": null,
+        "target": "card",
+        "effective_date": null
+      },
+      "source": "Aoife Q21 + default R9"
+    },
+    {
+      "facts": {
+        "kind": "schedule.packing_report",
+        "now": "2026-03-09T09:00:00Z",
+        "week": "2026-W11",
+        "due_at": "2026-03-09T09:00:00Z"
+      },
+      "decision": {
+        "action": "file_packing_report",
+        "amount": null,
+        "rules": [
+          "R15"
+        ],
+        "needs_approval": false,
+        "status": "solved",
+        "reason": "Weekly packing report due Monday 09:00.",
+        "reply_text": null,
+        "target": null,
+        "effective_date": null
+      },
+      "source": "default R15"
+    }
+  ],
+  "flow": {
+    "ticket.created": [
+      "1. Fetch ticket via helpdesk_get_ticket(ticket_id) and order via orders_get(order_id); fetch subscription via orders_get_subscription if needed.",
+      "2. Check for duplicate: helpdesk_search(order_id) and compare ticket_type/item_name; if duplicate_of_ticket_id set, call helpdesk_merge(duplicate_ticket_id, first_ticket_id) and stop (act once).",
+      "3. Label ticket text into facts (ticket_type, item_name, has_photo, requested_date, pause_weeks_requested, swap meals, new_address) \u2014 model only labels, code decides.",
+      "4. Call kitchen_get_cutoffs to get current cutoffs; compare now to cutoff for the affected delivery day (R1).",
+      "5. If customer_id starts office-, post to #office-orders and call teamchat_request_approval(subject=ticket_id, amount, member, target) (R5); set ticket pending; reply short warm signed 'The Larkspur Pantry team'.",
+      "6. For missing_item: compute meal_price_minor; if above approval_threshold_minor call teamchat_request_approval (R9); else call payments_refund(order_id, amount, idempotency_key='refund:'+ticket_id) (R3).",
+      "7. For spoiled_item: if has_photo false, reply asking for photo and move no money (R4); if true, call payments_issue_credit(order_id, amount, idempotency_key='credit:'+ticket_id) (R4).",
+      "8. For skip/pause/cancel/address_change/meal_swap: if before cutoff apply via subscription_skip/subscription_pause/subscription_cancel/orders_update_address/subscription_swap with idempotency_key='change:'+ticket_id; if after cutoff roll to following week (R2) and reply accordingly.",
+      "9. Reply via helpdesk_reply(ticket_id, text) signed 'The Larkspur Pantry team' (R7); set status solved or pending via helpdesk_set_status.",
+      "10. On duplicate delivery of same ticket_id, check ticket status/reply count and no-op if already processed."
+    ],
+    "approval.decided": [
+      "1. Verify signed webhook; extract approval_id, decision, subject, amount, member, target (stored by app when approval requested).",
+      "2. If already_processed true or previous_decision equals decision, no-op (idempotent).",
+      "3. If decision rejected: reply to customer that request could not be approved, set ticket solved/closed, move no money.",
+      "4. If decision approved: apply the money action without asking again \u2014 payments_refund for card target or payments_issue_credit for store_credit target, idempotency_key='approval:'+approval_id.",
+      "5. For office order changes (non-money), apply the change via subscription_* or orders_update_address with idempotency_key='approval:'+approval_id.",
+      "6. Reply to customer and set ticket status pending until refund.settled confirms."
+    ],
+    "refund.settled": [
+      "1. Verify signed webhook; extract refund_id, order_id, amount, refund_status.",
+      "2. If refund_status settled: mark related ticket solved via helpdesk_set_status and reply confirmation (R7).",
+      "3. If failed: retry payments_refund with backoff (R10); if still failing escalate to accounts via teamchat_post and keep ticket pending."
+    ],
+    "schedule.packing_report": [
+      "1. On schedule.packing_report due Monday 09:00, gather current week's orders/subscriptions via orders_search and kitchen_get_cutoffs.",
+      "2. Call kitchen_file_packing_report(week, summary) with idempotency_key='packing:'+week (R15).",
+      "3. If duplicate job for same week, no-op."
+    ]
+  }
+}

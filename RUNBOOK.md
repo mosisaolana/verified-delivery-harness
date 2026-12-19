@@ -1,4 +1,8 @@
-# Runbook: interim run (Halden Trail)
+# Runbook
+
+Written for the interim (Halden Trail) and used unchanged for the Larkspur runs. Every graded run reached
+Sim Hours through the Relay (section on the Relay below); the ngrok steps are kept for the record but never worked
+for Sim Hours. Start graded runs from My agents → Endpoints in Sim Hours.
 
 Windows PowerShell, from the repo folder. Times are Addis Ababa (UTC+3).
 Interim deadline: **Wednesday 16 Dec, 23:00**.
@@ -126,16 +130,23 @@ You can watch an order from another window:
 python scripts\simhours_client.py --url http://localhost:8000/mcp --secret <secret> call order_status '{\"order_id\": \"<id>\"}'
 ```
 
-Up to 3 runs; mark the best one in Sim Hours.
+Start graded runs from My agents → Endpoints; submit the best one with "Submit as final" (once).
 
 ## 6. After the run: keep the records
 
-The run writes `ledger/`, `conversations/`, `deliveries/`, `gate/` and
-`releases.jsonl` into the repo folder. Commit and push them:
+The run writes `ledger/`, `conversations/`, `deliveries/`, `gate/` and `releases.jsonl` into the repo folder, and
+keeps final outcomes and the apps' model calls in `.work/`. Export them, rebuild the figures, check, then commit:
 
 ```powershell
-git add ledger conversations deliveries gate releases.jsonl
-git commit -m "Records: Halden Trail run <run id>"
+$env:PYTHONPATH = "src"
+python scripts\export_delivery_outcomes.py                    # deliveries/outcomes/<run>.jsonl
+python scripts\export_model_calls.py --run <run id> --db .work\state\<product>-<hash>.db --product <product>
+python scripts\export_molds.py                                # conversations/<product>/molds/
+python scripts\pin_release_commits.py                         # tag every release commit (harness identity)
+python scripts\report.py                                      # RELEASES.md, RESULTS.md (+ cross-checks)
+python scripts\check_claims.py                                # every CLAIMS.md citation resolves
+git add ledger conversations deliveries gate releases.jsonl model_calls RELEASES.md RESULTS.md
+git commit -m "Records: <product> run <run id>"
 git push
 ```
 
