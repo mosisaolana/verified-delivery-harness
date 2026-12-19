@@ -22,6 +22,7 @@ from __future__ import annotations
 import asyncio
 import time
 import json
+import re
 import logging
 from typing import Any
 
@@ -169,6 +170,11 @@ class TrafficChannel:
                 resp = await self._client.post(f"{running.url}/deliver", json=body, timeout=max(120.0, self.deadline_s))
                 resp.raise_for_status()
                 out = resp.json()
+                if re.search(r"run_ended|the run has ended|token expired", str(out.get("summary", "")), re.I):
+                    # Sim Hours 2026-12-19: stop all calls with a run's token as soon as the run ends.
+                    self.store.finish_delivery(args["request_id"], "deferred", version,
+                                               f"stopped: the run has ended: {out.get('summary', '')}"[:2000])
+                    return
                 if out.get("status") == "deferred" and out.get("retry"):
                     continue  # still a passing error: try again after the next delay
                 # The answer Sim Hours got stays "deferred"; record what finally happened.

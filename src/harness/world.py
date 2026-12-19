@@ -62,7 +62,7 @@ def _result_to_obj(result: Any) -> Any:
 ALIASES = {"world_brief": "view", "world_ask": "ask_person"}
 
 
-CALL_TIMEOUT_S = float(os.environ.get("HARNESS_WORLD_CALL_TIMEOUT_S", "90"))
+CALL_TIMEOUT_S = float(os.environ.get("HARNESS_WORLD_CALL_TIMEOUT_S", "30"))  # Sim Hours advice: ~30 s
 
 
 def transient(e: BaseException, depth: int = 0) -> bool:
