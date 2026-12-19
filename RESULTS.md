@@ -19,6 +19,29 @@ Source: `ledger/*.jsonl` (one line per stage run).
 | larkspur-pantry | examine | 40 | 402.72 | 10.07 | 434104 | 144839 | 0.3040 |
 | larkspur-pantry | implement | 85 | 4631.87 | 54.49 | 1585406 | 364252 | 3.5352 |
 
+## Routing per stage (which harness and model each stage ran on)
+
+Source: `ledger/*.jsonl` (`harness` and `model` of each stage run). The choice for each product is fixed by the harness (DESIGN.md, "Stages and routing"): a known product (Halden) is built from a template with no model; an unknown client (Larkspur) goes through the build loop's analyst, examiner and builder roles.
+
+| Product | Stage | Harness | Model | Stage runs | Total time (s) | Tokens in | Tokens out | Cost (USD) |
+|---|---|---|---|---|---|---|---|---|
+| halden-trail | deploy | harness | none | 3 | 9.62 | 0 | 0 | 0.0000 |
+| halden-trail | discover | harness | none | 3 | 293.84 | 0 | 0 | 0.0000 |
+| halden-trail | evaluate | examiner | none | 3 | 93.86 | 0 | 0 | 0.0000 |
+| halden-trail | implement | mold-change | none | 1 | 4.33 | 0 | 0 | 0.0000 |
+| halden-trail | implement | template+mold | none | 3 | 31.45 | 0 | 0 | 0.0000 |
+| larkspur-pantry | analyse | build_loop:analyst | deepseek-flash | 37 | 378.71 | 278446 | 100191 | 0.2038 |
+| larkspur-pantry | deploy | harness | none | 13 | 54.00 | 0 | 0 | 0.0000 |
+| larkspur-pantry | discover | harness | none | 10 | 826.79 | 0 | 0 | 0.0000 |
+| larkspur-pantry | evaluate | examiner | none | 81 | 567.47 | 0 | 0 | 0.0000 |
+| larkspur-pantry | evaluate | handler-smoke | none | 58 | 2092.99 | 0 | 0 | 0.0000 |
+| larkspur-pantry | evaluate | smoke | none | 1 | 0.00 | 0 | 0 | 0.0000 |
+| larkspur-pantry | examine | build_loop:examiner | deepseek-flash | 40 | 402.72 | 434104 | 144839 | 0.3040 |
+| larkspur-pantry | implement | build_loop | none | 5 | 1973.35 | 0 | 0 | 0.0000 |
+| larkspur-pantry | implement | build_loop:builder | deepseek-v4-pro | 31 | 1989.17 | 1069315 | 282935 | 2.5319 |
+| larkspur-pantry | implement | build_loop:repair | deepseek-v4-pro | 46 | 667.62 | 516091 | 81317 | 1.0033 |
+| larkspur-pantry | implement | harness | none | 3 | 1.73 | 0 | 0 | 0.0000 |
+
 ## Cost and time per release (accepted change)
 
 Source: `ledger/*.jsonl` grouped by order, `releases.jsonl`.
