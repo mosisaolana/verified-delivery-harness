@@ -42,7 +42,9 @@ class Settings:
         self.records_dir = Path(os.environ.get("HARNESS_RECORDS_DIR") or default_records).resolve()
         self.repo_url = os.environ.get("HARNESS_REPO_URL", "")
         self.name = os.environ.get("HARNESS_NAME", "verified-delivery-harness")
-        self.deadline_s = float(os.environ.get("HARNESS_DELIVER_DEADLINE_S", "60"))
+        # Larkspur run 4: the relay's message lease is ~35 s; answers after it were refused ("expired") and lost.
+        # A delivery not finished in ~20 s is answered "deferred" and finished in the background.
+        self.deadline_s = float(os.environ.get("HARNESS_DELIVER_DEADLINE_S", "25"))
         self.template_dir = ROOT / "templates" / "generic_app"
 
 

@@ -165,7 +165,8 @@ class TrafficChannel:
                 continue
             try:
                 body = self._body(args)
-                resp = await self._client.post(f"{running.url}/deliver", json=body, timeout=self.deadline_s)
+                # Background: nobody is waiting, so a slow delivery may take its time (it is not cut again).
+                resp = await self._client.post(f"{running.url}/deliver", json=body, timeout=max(120.0, self.deadline_s))
                 resp.raise_for_status()
                 out = resp.json()
                 if out.get("status") == "deferred" and out.get("retry"):

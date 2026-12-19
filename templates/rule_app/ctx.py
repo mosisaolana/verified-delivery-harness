@@ -409,6 +409,12 @@ def track_decisions(rules_mod: Any) -> None:
         return
 
     def decide(facts: dict, config: dict) -> dict:
+        if isinstance(facts, dict):
+            # Larkspur run 4: the handler stored each single-field read's whole answer, facts["box_date"] =
+            # {"box_date": "2026-03-10"}. A fact whose value is a one-key dict naming that same fact is its value.
+            for k, v in list(facts.items()):
+                if isinstance(v, dict) and len(v) == 1 and k in v:
+                    facts[k] = v[k]
         said = TEXT_FACTS.get()
         if said and isinstance(facts, dict):
             missing = {k: v for k, v in said.items() if facts.get(k) is None and v is not None

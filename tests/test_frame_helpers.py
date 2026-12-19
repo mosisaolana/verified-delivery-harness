@@ -917,3 +917,23 @@ def test_ctx_text_of_works_with_and_without_await():
 
 async def _await(x):
     return await x
+
+
+def test_larkspur_run4_read_misuse_is_flagged_and_unwrapped():
+    """Larkspur run 4: nine single-field ctx.read calls whose whole answers were stored as facts."""
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+    from harness.build_loop import read_misuse
+    src = (Path(__file__).parent / "data" / "larkspur_run4_handler.py").read_text(encoding="utf-8")
+    found = read_misuse(src)
+    assert any("box_date" in x for x in found) and any(x.startswith("(advice)") for x in found)
+    assert read_misuse('got = await ctx.read(t, {"a": "string", "b": "bool"}, "r")\nx = got["a"]') == []
+
+    import ctx as C
+
+    class R:
+        @staticmethod
+        def decide(facts, config):
+            return {"action": "seen", "facts": dict(facts)}
+    C.track_decisions(R)
+    out = R.decide({"kind": "ticket.created", "box_date": {"box_date": "2026-03-10"}, "x": {"y": 1}}, {})
+    assert out["facts"]["box_date"] == "2026-03-10" and out["facts"]["x"] == {"y": 1}

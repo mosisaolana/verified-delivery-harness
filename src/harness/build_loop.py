@@ -228,8 +228,10 @@ interface, and the world's tool list with input schemas. Write three files:
    Use Decimal for money and round half-up to cents; return money as float rounded to 2 places.
 2. handler.py - async def handle(kind: str, payload: dict, ctx) -> {"status": "handled"|"deferred"|"rejected",
    "summary": str} and def entity_of(kind, payload) -> str. It gathers facts from the payload and world tools
-   (await ctx.call(tool, **args)), reads customer text only through await ctx.read(text, {field: [allowed values] |
-   "bool" | "number" | "string"}, ref), calls rules.decide, then performs the decided actions with idempotency keys from
+   (await ctx.call(tool, **args)), reads customer text only through ONE call per message,
+   got = await ctx.read(text, {field: [allowed values] | "bool" | "number" | "string", ...every field...}, ref),
+   which returns a dict {field: value} (take values as got["field"]; never store the dict itself as a fact; each
+   extra call costs seconds of model time per ticket), calls rules.decide, then performs the decided actions with idempotency keys from
    ctx.key(business ids...) - never from the request id - so a repeated request or duplicate event changes nothing.
    The world's field names are unknown unless a tool description lists them: get the customer's message ONLY with
    ctx.text_of(ticket) (never ticket.get("<guessed name>")), and read every other record field with
@@ -304,6 +306,38 @@ if you need new ones. To change config.json (a parameter value), send its whole 
 === FILE: config.json === ... === END ==="""
 
 DEFS_BLOCK = re.compile(r"=== DEFS: rules\.py ===\n(.*?)(?:\n=== END ===|\Z)", re.S)
+
+
+def read_misuse(src: str) -> list[str]:
+    """Static problems with ctx.read in handler.py (Larkspur run 4: nine single-field reads, ~44 s per ticket, and
+    each read's whole {field: value} answer stored as the fact, so box_date was a dict and every ticket went to
+    staff). The checks never see this; the live path does."""
+    import ast
+    try:
+        tree = ast.parse(src)
+    except SyntaxError:
+        return []
+    out, calls = [], 0
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "read" \
+                and isinstance(node.func.value, ast.Name) and node.func.value.id == "ctx":
+            calls += 1
+        if isinstance(node, (ast.Assign, ast.AnnAssign)) and isinstance(node.value, ast.Await):
+            c = node.value.value
+            if isinstance(c, ast.Call) and isinstance(c.func, ast.Attribute) and c.func.attr == "read" \
+                    and isinstance(c.func.value, ast.Name) and c.func.value.id == "ctx" and len(c.args) >= 2 \
+                    and isinstance(c.args[1], ast.Dict) and len(c.args[1].keys) == 1:
+                tgt = node.targets[0] if isinstance(node, ast.Assign) else node.target
+                if isinstance(tgt, ast.Subscript):
+                    out.append(f"handler.py line {node.lineno}: `{ast.unparse(tgt)} = await ctx.read(..., "
+                               f"{{one field}})` stores the whole answer dict as the value; ctx.read returns "
+                               f"{{field: value}}")
+    out = out[:3]
+    if calls > 3:
+        out.append(f"(advice) handler.py calls ctx.read {calls} times: read every field of the message in ONE call "
+                   f"(got = await ctx.read(text, {{all fields}}, ref); got[\"field\"]); each call costs seconds per "
+                   f"ticket and the deliveries have a deadline")
+    return out
 
 
 def apply_defs(src: str, text: str) -> tuple[str, int, list[str]]:
@@ -804,6 +838,7 @@ class BuildLoop:
             problems.append("handler.py never calls ctx.text_of(ticket): the customer's message must be read with "
                             "ctx.text_of(record), not record.get(<guessed field name>) - the world's field may be "
                             "body, text, message or description, and a wrong guess sends every ticket to staff")
+        problems += read_misuse(src)
         lines = [l for l in p.stdout.splitlines() if l.startswith("{")]
         if not lines:
             return [f"handler smoke produced no result: {(p.stderr or p.stdout)[-600:]}"]
