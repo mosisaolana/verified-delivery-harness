@@ -40,9 +40,10 @@ from .publish import Publisher
 from .records import Records
 from .store import Store
 from .traffic import TrafficChannel
-from .world import World
+from .world import World, transient
 
 log = logging.getLogger("harness.orders")
+ORDER_ATTEMPTS = int(os.environ.get("HARNESS_ORDER_ATTEMPTS", "3"))
 
 BOT_NAME = "delivery-harness[bot]"
 BOT_EMAIL = "delivery-harness@users.noreply.github.com"
@@ -202,15 +203,23 @@ class OrderPipeline:
     async def _run(self, order_id: str) -> None:
         o = self.store.get_order(order_id)
         lock = self._product_locks.setdefault(o["product_id"], asyncio.Lock())
-        try:
-            async with lock:  # one build at a time per product; a change waits for the first build
-                if o["kind"] == "change":
-                    await self._change(o)
-                else:
-                    await self._new_product(o)
-        except Exception as e:  # noqa: BLE001
-            log.exception("order %s failed", order_id)
-            self.store.update_order(order_id, state="failed", note=f"{type(e).__name__}: {e}"[:500])
+        for attempt in range(ORDER_ATTEMPTS):
+            try:
+                async with lock:  # one build at a time per product; a change waits for the first build
+                    if o["kind"] == "change":
+                        await self._change(o)
+                    else:
+                        await self._new_product(o)
+                return
+            except Exception as e:  # noqa: BLE001
+                log.exception("order %s failed (attempt %d)", order_id, attempt + 1)
+                self.store.update_order(order_id, state="failed", note=f"{type(e).__name__}: {e}"[:500])
+                # Larkspur run 5: the change order died on one Sim Hours outage error and v2 never came. A world
+                # or network failure reruns the order by itself (what scripts/rerun_order.py does by hand).
+                if attempt == ORDER_ATTEMPTS - 1 or not transient(e):
+                    return
+                await asyncio.sleep(30 * (attempt + 1))
+                o = self.store.get_order(order_id) or o
 
     def _set(self, order_id: str, state: str, stage: str, note: str = "") -> None:
         self.store.update_order(order_id, state=state, stage=stage, note=note)

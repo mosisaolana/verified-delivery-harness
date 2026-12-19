@@ -428,7 +428,8 @@ def track_decisions(rules_mod: Any) -> None:
         out = real(facts, config)
         lst = DECISIONS.get()
         if lst is not None and isinstance(out, dict):
-            lst.append(out)
+            repeat = isinstance(facts, dict) and facts.get("already_processed") is True
+            lst.append({**out, "_already_processed": True} if repeat else out)
         return out
 
     decide._tracked = True  # type: ignore[attr-defined]
@@ -450,6 +451,8 @@ def unpaid_decision(decisions: list, write_calls: list[tuple[str, dict]]) -> dic
     if not decisions:
         return None
     d = decisions[-1]
+    if d.get("_already_processed"):
+        return None  # a repeated delivery: the first one moved (or handed over) the money
     amt = _amount(d.get("amount"))
     act = str(d.get("action", ""))
     if not amt or amt <= 0 or not act or _TO_PERSON.search(act) or _NOT_DONE.search(act) \

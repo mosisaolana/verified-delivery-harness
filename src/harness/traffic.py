@@ -156,7 +156,7 @@ class TrafficChannel:
         self._bg.add(t)
         t.add_done_callback(self._bg.discard)
 
-    async def _retry_later(self, args: dict[str, Any], delays: tuple[float, ...] = (5, 10, 20, 40, 80)) -> None:
+    async def _retry_later(self, args: dict[str, Any], delays: tuple[float, ...] = (5, 10, 20, 40, 80, 120, 180)) -> None:
         for d in delays:
             await asyncio.sleep(d)
             version = self.live_version(args.get("product_id"))

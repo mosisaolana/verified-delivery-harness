@@ -6,6 +6,7 @@ to the live services themselves; the harness never moves money.
 from __future__ import annotations
 
 import asyncio
+import re
 import json
 import logging
 import os
@@ -74,6 +75,9 @@ def transient(e: BaseException, depth: int = 0) -> bool:
         return True
     if isinstance(e, httpx.HTTPStatusError) and e.response is not None and e.response.status_code >= 500:
         return True
+    if type(e).__name__ == "McpError" and re.search(r"internal|the call failed|try again|unavailable|timed? ?out",
+                                                    str(e), re.I):
+        return True  # Larkspur run 5: Sim Hours answered "internal: the call failed; try again" during its outage
     for sub in getattr(e, "exceptions", None) or []:
         if transient(sub, depth + 1):
             return True

@@ -143,6 +143,9 @@ async def deliver(d: Delivery):
         ctx.pending_facts = dict(facts)
         ctx.seen.clear()  # pending() above was the frame's own look, not the handler's
     async with locks[entity]:
+        # Larkspur run 5: a delivery cut by the 20 s defer had already paid; its retry ran the handler again, which
+        # said "duplicate, no action", and the unpaid-money net then handed the paid ticket to a person.
+        acted_before = state.get(f"acted:{dkey}") is not None
         try:
             res = await handler.handle(kind, payload, ctx)
         except WorldCallError as e:
@@ -221,8 +224,9 @@ async def deliver(d: Delivery):
         unpaid = None
         due = state.get(f"unpaid_due:{dkey}")  # a retry after a failed hand-over of unmoved money
         if not crashed and not handed and res.get("status") != "deferred" and not kind.startswith("schedule"):
-            # one event (a scheduled batch has many decisions: the last one says nothing)
-            unpaid = ctx.unpaid()
+            # one event (a scheduled batch has many decisions: the last one says nothing). A repeat of a delivery
+            # that already acted is not checked again, unless an earlier attempt left unmoved money due.
+            unpaid = ctx.unpaid() if not acted_before else None
             if unpaid is None and isinstance(due, dict):
                 from ctx import unpaid_decision
                 unpaid = unpaid_decision([due], ctx.write_calls)  # still unmoved this time?

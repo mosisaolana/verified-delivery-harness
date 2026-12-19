@@ -73,3 +73,11 @@ def test_a_hung_call_is_cut_and_retried(monkeypatch):
         return {"ok": 1}
     monkeypatch.setattr(w, "_call_once", hang_then_ok)
     assert asyncio.run(w.call("view")) == {"ok": 1} and len(n) == 2
+
+
+def test_sim_hours_internal_mcp_error_is_transient():
+    from mcp.shared.exceptions import McpError
+    from mcp.types import ErrorData
+    from harness.world import transient
+    assert transient(McpError(ErrorData(code=-32603, message="internal: the call failed; try again or ask an operator")))
+    assert not transient(McpError(ErrorData(code=-32602, message="unknown_tool: no such tool")))

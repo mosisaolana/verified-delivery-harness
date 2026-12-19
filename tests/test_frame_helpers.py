@@ -937,3 +937,11 @@ def test_larkspur_run4_read_misuse_is_flagged_and_unwrapped():
     C.track_decisions(R)
     out = R.decide({"kind": "ticket.created", "box_date": {"box_date": "2026-03-10"}, "x": {"y": 1}}, {})
     assert out["facts"]["box_date"] == "2026-03-10" and out["facts"]["x"] == {"y": 1}
+
+
+def test_repeated_delivery_decision_is_not_unpaid():
+    """Larkspur run 5: a retried delivery the handler saw as already processed must not hand paid money over."""
+    import ctx as C
+    d = [{"action": "issue_refund", "amount": 12.5, "_already_processed": True}]
+    assert C.unpaid_decision(d, []) is None
+    assert C.unpaid_decision([{"action": "issue_refund", "amount": 12.5}], [])
