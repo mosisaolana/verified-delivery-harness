@@ -112,8 +112,15 @@ class Publisher:
         return f"local://products/{pid}"
 
     def ensure_repo(self, pid: str, description: str) -> str:
+        # Larkspur run 5: a GitHub ConnectTimeout here failed the whole order after discovery. Publishing is a
+        # record, not the product: retry a little, then carry on (push() later tries again, and failing is logged).
         if self.gh:
-            return self.gh.ensure_repo(pid, description)
+            for i in range(3):
+                try:
+                    return self.gh.ensure_repo(pid, description)
+                except Exception:  # noqa: BLE001
+                    log.exception("GitHub ensure_repo failed (try %d)", i + 1)
+                    time.sleep(2 * (i + 1))
         return self.repo_url(pid)
 
     def open_issue(self, repo_dir: Path, pid: str, title: str, body: str) -> str:
