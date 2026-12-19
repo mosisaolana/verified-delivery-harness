@@ -945,3 +945,40 @@ def test_repeated_delivery_decision_is_not_unpaid():
     d = [{"action": "issue_refund", "amount": 12.5, "_already_processed": True}]
     assert C.unpaid_decision(d, []) is None
     assert C.unpaid_decision([{"action": "issue_refund", "amount": 12.5}], [])
+
+
+def test_larkspur_run6_minor_units_and_channel_retry():
+    """Run 6: refunds sent at 100x (amount_minor read 1250, rules gave 1250.0, handler sent *100), and approvals to
+    an unknown channel. The frame sends the minor units read and retries the configured approval channel."""
+    import asyncio
+    import ctx as C
+    from worldapi import WorldCallError
+
+    class W:
+        schemas = {"payments_refund": {"properties": {"amount": {"type": "integer", "description": "Minor units (pence, cent)."}}}}
+        def __init__(self):
+            self.calls = []
+        async def call(self, tool, **a):
+            self.calls.append((tool, dict(a)))
+            if tool == "teamchat_request_approval" and a["channel"] != "#accounts":
+                raise WorldCallError('{"status": "error", "response": {"error": "channel_unknown"}}')
+            return {"ok": True}
+
+    class S:
+        def __init__(self): self.d = {}
+        def get(self, k): return self.d.get(k)
+        def put(self, k, v): self.d[k] = v
+        def put_if_absent(self, k, v):
+            if k in self.d: return False
+            self.d[k] = v; return True
+
+    w = W()
+    c = C.Ctx(w, S(), {"missing_item_approval_channel": "#accounts"}, None, "r1")
+    c._note_minor({"meal_price_minor": 1250, "weeks": 2})
+    asyncio.run(c.call("payments_refund", order_id="o", amount=125000, idempotency_key="k"))
+    assert w.calls[-1][1]["amount"] == 1250
+    asyncio.run(c.call("payments_refund", order_id="o", amount=1250, idempotency_key="k2"))
+    assert w.calls[-1][1]["amount"] == 1250
+    asyncio.run(c.call("teamchat_request_approval", channel="#customer-care", subject="LK-1", amount=1, reason="r",
+                       idempotency_key="k3"))
+    assert w.calls[-1][1]["channel"] == "#accounts"
