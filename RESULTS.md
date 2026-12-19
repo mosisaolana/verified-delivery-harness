@@ -12,11 +12,11 @@ Source: `ledger/*.jsonl` (one line per stage run).
 | halden-trail | discover | 3 | 293.84 | 97.95 | 0 | 0 | 0.0000 |
 | halden-trail | evaluate | 3 | 93.86 | 31.29 | 0 | 0 | 0.0000 |
 | halden-trail | implement | 4 | 35.78 | 8.95 | 0 | 0 | 0.0000 |
-| larkspur-pantry | analyse | 20 | 227.25 | 11.36 | 151068 | 52410 | 0.1082 |
+| larkspur-pantry | analyse | 21 | 233.85 | 11.14 | 157832 | 55034 | 0.1134 |
 | larkspur-pantry | deploy | 5 | 17.63 | 3.53 | 0 | 0 | 0.0000 |
 | larkspur-pantry | discover | 6 | 540.53 | 90.09 | 0 | 0 | 0.0000 |
 | larkspur-pantry | evaluate | 73 | 1338.44 | 18.33 | 0 | 0 | 0.0000 |
-| larkspur-pantry | examine | 22 | 215.06 | 9.78 | 235800 | 70921 | 0.1558 |
+| larkspur-pantry | examine | 23 | 224.97 | 9.78 | 246039 | 75731 | 0.1647 |
 | larkspur-pantry | implement | 46 | 2865.15 | 62.29 | 894644 | 216743 | 2.0392 |
 
 ## Cost and time per release (accepted change)
@@ -45,7 +45,7 @@ Source: `deliveries/*.jsonl` (first answer per request_id).
 | 01a2885d-d469-72a3-974f-7dbcb850d9e3 | 275 | 238 | 37 | 0 | v1: 275 |
 | 01a288ee-590c-76ca-ae1d-52c2d2f11779 | 2 | 0 | 1 | 1 | v1: 2 |
 | 01a28d1a-2127-76ef-9f47-c605069d0a77 | 162 | 60 | 102 | 0 | v1: 129, v2: 33 |
-| 01a28dd9-6bc6-768d-9518-be22d1dd71fc | 122 | 23 | 99 | 0 | v1: 122 |
+| 01a28dd9-6bc6-768d-9518-be22d1dd71fc | 306 | 24 | 282 | 0 | v1: 306 |
 | no-run | 1 | 0 | 0 | 1 | None: 1 |
 
 ## Final outcome of each delivery
@@ -59,7 +59,7 @@ Source: `deliveries/outcomes/<run>.jsonl` (exported from the harness database by
 | 01a2885d-d469-72a3-974f-7dbcb850d9e3 | 275 | 238 | 31 | 6 | 0 |
 | 01a288ee-590c-76ca-ae1d-52c2d2f11779 | 2 | 1 | 1 | 0 | 0 |
 | 01a28d1a-2127-76ef-9f47-c605069d0a77 | 162 | 60 | 38 | 64 | 0 |
-| 01a28dd9-6bc6-768d-9518-be22d1dd71fc | 125 | 24 | 92 | 0 | 9 |
+| 01a28dd9-6bc6-768d-9518-be22d1dd71fc | 306 | 24 | 105 | 171 | 6 |
 
 ## Time and cost per delivery
 
@@ -71,8 +71,8 @@ Source: `deliveries/*.jsonl` (`seconds` = time from claiming the request to the 
 | 01a27a8f-3a3c-73a2-864c-f1e2906e5338 | 72 | 0 | not recorded | not recorded | not recorded | 0.0000 | 0.0077 | 0.00011 |
 | 01a2885d-d469-72a3-974f-7dbcb850d9e3 | 275 | 275 | 14.41 | 55.03 | 55.14 | 0.3805 | 0.0000 | 0.00138 |
 | 01a288ee-590c-76ca-ae1d-52c2d2f11779 | 2 | 2 | 55.12 | 55.12 | 55.12 | 0.9942 | 0.0000 | 0.49710 |
-| 01a28d1a-2127-76ef-9f47-c605069d0a77 | 162 | 162 | 55.03 | 55.12 | 55.27 | 0.7292 | 0.0000 | 0.00450 |
-| 01a28dd9-6bc6-768d-9518-be22d1dd71fc | 122 | 122 | 20.02 | 20.05 | 20.09 | 0.1994 | 0.0000 | 0.00163 |
+| 01a28d1a-2127-76ef-9f47-c605069d0a77 | 162 | 162 | 55.03 | 55.12 | 55.27 | 0.7292 | 0.0226 | 0.00464 |
+| 01a28dd9-6bc6-768d-9518-be22d1dd71fc | 306 | 306 | 20.03 | 20.05 | 21.86 | 0.2134 | 0.0050 | 0.00071 |
 | no-run | 1 | 0 | not recorded | not recorded | not recorded | 0.0000 | 0.0000 | 0.00000 |
 
 ## Model cost per delivery (apps' own model calls)
@@ -83,6 +83,8 @@ Source: `model_calls/<run>.jsonl` (the apps' own calls, one per ticket read, exp
 |---|---|---|---|---|---|---|---|
 | halden-trail (01a279ef) | deepseek-flash | 14 | 4480 | 784 | 0.0023 | 14 | 0.00016 |
 | halden-trail (01a27a8f) | deepseek-flash | 40 | 14442 | 2778 | 0.0077 | 40 | 0.00019 |
+| larkspur-pantry (01a28d1a) | deepseek-flash | 305 | 62683 | 3165 | 0.0226 | 9 | 0.00251 |
+| larkspur-pantry (01a28dd9) | deepseek-flash | 30 | 9345 | 1855 | 0.0050 | 30 | 0.00017 |
 
 ## Gate decisions
 
@@ -145,6 +147,6 @@ Computed from `releases.jsonl`, `ledger/`, `gate/` and `deliveries/`; each line 
 - PASS: run 01a2885d: every request id in `deliveries/01a2885d-d469-72a3-974f-7dbcb850d9e3.jsonl` (275) has a final outcome in `deliveries/outcomes/`
 - PASS: run 01a288ee: every request id in `deliveries/01a288ee-590c-76ca-ae1d-52c2d2f11779.jsonl` (2) has a final outcome in `deliveries/outcomes/`
 - PASS: run 01a28d1a: every request id in `deliveries/01a28d1a-2127-76ef-9f47-c605069d0a77.jsonl` (162) has a final outcome in `deliveries/outcomes/`
-- PASS: run 01a28dd9: every request id in `deliveries/01a28dd9-6bc6-768d-9518-be22d1dd71fc.jsonl` (122) has a final outcome in `deliveries/outcomes/`
+- PASS: run 01a28dd9: every request id in `deliveries/01a28dd9-6bc6-768d-9518-be22d1dd71fc.jsonl` (306) has a final outcome in `deliveries/outcomes/`
 
 30 of 30 cross-checks pass.
