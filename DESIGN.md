@@ -53,8 +53,11 @@ Each order runs discover → implement → evaluate (gate) → deploy; each stag
 
 ## Checks and the gate
 
-The examiner's checks live in this repository under `checks/<suite>/` (Halden) or in
-`<workdir>/checks/<product>/` (unknown clients), never in a product repository and never in a builder's prompt.
+**Where the checks live.** All checks live in this harness repository, never in a product repository and never in
+a builder's prompt; there is no separate checks repository. The Halden suite is hand-written in `checks/halden/`.
+For an unknown client the examiner writes the suite at run time into the harness's work folder
+(`<workdir>/checks/<product>/`, git-ignored, outside the product repo the builder edits); after a run we copy the
+suite the gate last used into `checks/<product>/` (Larkspur: `checks/larkspur-pantry/`, earlier versions as `.bak`).
 `gate.py` exports the commit to its own folder and runs the suite in a separate process against it twice, so
 money-moving checks run more than once; a version is released only if both runs pass (for generated apps: every
 money-rule check passes and at least 90% overall, with the rest recorded as known failures). Decisions go to
@@ -75,7 +78,9 @@ A repeated `request_id` (within a run) returns the stored first answer; a repeat
 still running waits on the same future, so the app is called once. Every world call that changes something carries
 an idempotency key built from the order and line, not the request id, so a ticket re-sent under a new id moves no
 money twice. A passing world error answers `deferred` and is retried in the background (5 to 80 s). Each answer
-records the version that served it and its time in `deliveries/<run>.jsonl`. After a harness restart the live
+records the version that served it and its time in `deliveries/<run>.jsonl`. A delivery that misses the answer
+deadline (25 s, under the relay's ~35 s lease) is answered `deferred` and finished in the background; its final
+outcome is kept in the harness database and exported to `deliveries/outcomes/<run>.jsonl`. After a harness restart the live
 version is started again from its folder on the next delivery.
 
 ## How a change goes live
@@ -90,5 +95,14 @@ delivery during the switch.
 ## Product homes
 
 `publish.py`: on our machine the harness acts as its own GitHub App on the organization `mosisa-harness-products`
-(repository, issues and pushes by the app's identity); in the sandbox it pushes to `SIMHOURS_GIT_REMOTE`. Every
-release commit is pushed before the release is reported.
+(repository, issues and pushes by the app's identity, `delivery-harness[bot]`); in the sandbox it pushes to
+`SIMHOURS_GIT_REMOTE`. Every release commit is pushed before the release is reported. A new run rebuilds the product
+and force-pushes `main`, so each release commit is also tagged `<run id[:8]>-<version>`, which keeps every release
+in the remote (added for Final 3, after we found earlier runs' releases had dropped off `main`: CLAIMS G28).
+
+## Records and figures
+
+Each stage run, conversation turn, gate decision, delivery and release is appended to a JSONL file as it happens
+(`records.py`). `scripts/report.py` builds RELEASES.md and RESULTS.md from those files only and ends RESULTS.md with
+cross-checks: each release has a passing gate line and a deploy line for the same commit in the same run, every
+version that served a delivery was released in that run, and every first answer has a final outcome.

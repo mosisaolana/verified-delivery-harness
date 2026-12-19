@@ -1,0 +1,67 @@
+{
+ "_tests_mtime": 1797677030.33932,
+ "spec": {
+  "approval.decided": {
+   "required": [
+    "already_processed",
+    "amount",
+    "approval_id",
+    "decision",
+    "member_id",
+    "now",
+    "subject_id",
+    "target"
+   ],
+   "optional": [
+    "order_id",
+    "previous_decision",
+    "ticket_id"
+   ]
+  },
+  "refund.settled": {
+   "required": [
+    "amount",
+    "now",
+    "order_id",
+    "refund_id",
+    "refund_status"
+   ],
+   "optional": [
+    "ticket_id"
+   ]
+  },
+  "schedule.packing_report": {
+   "required": [
+    "due_at",
+    "now",
+    "week_start"
+   ],
+   "optional": []
+  },
+  "ticket.created": {
+   "required": [
+    "box_date",
+    "customer_id",
+    "delivery_day",
+    "now",
+    "order_id",
+    "ticket_id",
+    "ticket_type"
+   ],
+   "optional": [
+    "duplicate_of_ticket_id",
+    "has_photo",
+    "item_name",
+    "item_price",
+    "new_address",
+    "pause_until",
+    "request_text",
+    "requested_week",
+    "subscription_allergens",
+    "swap_from_meal",
+    "swap_to_allergens",
+    "swap_to_meal"
+   ]
+  }
+ }
+}
