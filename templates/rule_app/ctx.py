@@ -30,6 +30,7 @@ import json
 import numbers
 import os
 import re
+from datetime import date
 import time
 from contextvars import ContextVar
 from typing import Any
@@ -119,6 +120,27 @@ def pick(record: Any, *names: str, default: Any = None) -> Any:
     except ImportError:
         pass
     return default
+
+
+_DELIVERY_KEY = re.compile(r"deliver|(^|_)date$|_at$", re.I)
+_NOT_DELIVERY_KEY = re.compile(r"created|updated|cutoff|expire|paid|refund|settled|sent|replied", re.I)
+
+
+def _delivery_date_in(record: Any, depth: int = 0) -> str | None:
+    """An ISO date/time string from the record's delivery-looking field (delivered_at, delivery_date, ...)."""
+    if not isinstance(record, dict) or depth > 1:
+        return None
+    keys = sorted((k for k in record if _DELIVERY_KEY.search(str(k)) and not _NOT_DELIVERY_KEY.search(str(k))),
+                  key=lambda k: 0 if "deliver" in str(k).lower() else 1)
+    for k in keys:
+        v = record.get(k)
+        if isinstance(v, str) and re.match(r"\d{4}-\d{2}-\d{2}", v.strip()):
+            return v.strip()
+    for v in record.values():
+        got = _delivery_date_in(v, depth + 1) if isinstance(v, dict) else None
+        if got:
+            return got
+    return None
 
 
 def _pick(record: dict, names, exact: bool, depth: int) -> Any:
@@ -679,9 +701,35 @@ class Ctx:
             self._message = t  # the customer's message: the text the frame reads the extra facts from
         return Text(t)
 
-    @staticmethod
-    def pick(record: Any, *names: str, default: Any = None) -> Any:
-        return pick(record, *names, default=default)
+    def pick(self, record: Any, *names: str, default: Any = None) -> Any:
+        """pick() plus, for delivery dates and days (Larkspur run 8: the handler asked the order for delivery_date
+        and delivery_day; the live order has delivered_at, the subscription has the day, so 201 of 242 tickets got
+        "Missing delivery info"): an empty value counts as missing, and a date/day not in the record is taken from
+        the record's (or another record read in this delivery's) delivery date/time; a day is that date's weekday."""
+        v = pick(record, *names, default=None)
+        if v not in (None, ""):
+            return v
+        wants_day = any(re.search(r"(^|_)(day|weekday)$", str(n), re.I) for n in names)
+        wants_date = any(re.search(r"date|_at$|^when", str(n), re.I) for n in names)
+        if wants_day or wants_date:
+            recs = [record] + [r for r in reversed(self.seen) if r is not record]
+            for r in recs:
+                if not isinstance(r, dict):
+                    continue
+                if wants_day:
+                    got = pick(r, *names) if r is not record else None
+                    got = got if got not in (None, "") else pick(r, "delivery_day", "day", "weekday")
+                    if isinstance(got, str) and got.strip():
+                        return got
+                dt = _delivery_date_in(r)
+                if dt:
+                    if wants_day and not wants_date:
+                        try:
+                            return date.fromisoformat(dt[:10]).strftime("%A")
+                        except ValueError:
+                            continue
+                    return dt
+        return default
 
     async def read(self, text: str, fields: dict[str, Any], ref: str = "") -> dict[str, Any]:
         """fields: {name: [allowed values]} or {name: "bool"} or {name: "string"}.
