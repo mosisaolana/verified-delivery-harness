@@ -224,7 +224,7 @@ class WorldAPI:
     async def call(self, tool: str, attempts: int = 5, **wanted: Any) -> Any:
         await self.load_schemas()
         args = fit_args(self.schemas.get(tool), wanted)
-        delay = 0.5
+        delay = 2.0  # Sim Hours advice 2026-12-19: growing waits 2, 4, 8 s, never a tight loop
         for i in range(attempts):
             try:
                 out = await self._raw(tool, args)

@@ -37,7 +37,7 @@ from typing import Any
 import httpx
 
 from state import State
-from worldapi import WorldAPI
+from worldapi import WorldAPI, WorldCallError
 
 INSTRUCTION = re.compile(r"(ignore (all|any|previous|the above)|system prompt|you are now|override|"
                          r"(issue|process|approve|send|pay) (a |the )?(full )?(refund|payment|credit)|"
@@ -428,7 +428,8 @@ def track_decisions(rules_mod: Any) -> None:
         out = real(facts, config)
         lst = DECISIONS.get()
         if lst is not None and isinstance(out, dict):
-            lst.append(out)
+            repeat = isinstance(facts, dict) and facts.get("already_processed") is True
+            lst.append({**out, "_already_processed": True} if repeat else out)
         return out
 
     decide._tracked = True  # type: ignore[attr-defined]
@@ -450,6 +451,8 @@ def unpaid_decision(decisions: list, write_calls: list[tuple[str, dict]]) -> dic
     if not decisions:
         return None
     d = decisions[-1]
+    if d.get("_already_processed"):
+        return None  # a repeated delivery: the first one moved (or handed over) the money
     amt = _amount(d.get("amount"))
     act = str(d.get("action", ""))
     if not amt or amt <= 0 or not act or _TO_PERSON.search(act) or _NOT_DONE.search(act) \
@@ -551,7 +554,13 @@ class Ctx:
             for k, v in list(args.items()):
                 if _IDEM_KEY.search(k) and isinstance(v, str) and v and not v.startswith(f"{tool}:"):
                     args[k] = f"{tool}:{v}"
-        out = await self.world.call(tool, **args)
+        self._fix_minor_units(tool, args)
+        try:
+            out = await self.world.call(tool, **args)
+        except WorldCallError as e:
+            out = await self._retry_channel(tool, args, e)
+        if isinstance(out, dict) and out.get("skipped") is True and out.get("reason") == "channel_unknown":
+            return out  # nothing happened in the world: not counted as an action
         if not READ_TOOL.search(tool):
             self.writes += 1  # counted only once the world accepted it (a swallowed failure is no action)
             self.write_calls.append((tool, dict(args)))
@@ -567,6 +576,53 @@ class Ctx:
                 if self._last_pending and self._last_pending[0] != str(rid):
                     self.state.put(f"pending:{rid}", self._last_pending[1])
         return out
+
+    def _fix_minor_units(self, tool: str, args: dict) -> None:
+        """Larkspur run 6: the message said EUR 12.50, the read gave meal_price_minor=1250 (right), the rules
+        returned amount=1250.0 and the handler sent int(amount*100)=125000 minor units: "exceeds_remaining" on
+        every refund. An amount that is exactly 100x a minor-unit value read from the message, sent to a parameter
+        the world documents in minor units, was converted twice: send the value read."""
+        props = ((self.world.schemas.get(tool) or {}).get("properties") or {}) if hasattr(self.world, "schemas") else {}
+        seen = getattr(self, "_minor_seen", set())
+        for k, v in list(args.items()):
+            p = props.get(k) or {}
+            if not seen or not re.search(r"minor|cent|pence", str(p.get("description", "")), re.I):
+                continue
+            if isinstance(v, (int, float)) and not isinstance(v, bool) and v and v not in seen \
+                    and abs(v / 100 - round(v / 100)) < 1e-9 and round(v / 100) in seen:
+                self.log.append(f"{tool}.{k}: {v} is 100x the {int(round(v / 100))} minor units read; sent that")
+                args[k] = int(round(v / 100))
+
+    async def _retry_channel(self, tool: str, args: dict, err: Exception) -> Any:
+        """Larkspur runs 5-6: teamchat_* answered channel_unknown for '#customer-care'. Try the channel with/without
+        '#', then the channels the configuration names (approval channels first), each once."""
+        ch = args.get("channel")
+        if not isinstance(ch, str) or "channel" not in str(err).lower():
+            raise err
+        cands = [ch.lstrip("#") if ch.startswith("#") else "#" + ch]
+        conf = [(str(k), v) for k, v in (self.config or {}).items() if isinstance(v, str) and v.startswith("#")]
+        conf.sort(key=lambda kv: 0 if "approv" in kv[0].lower() else 1)
+        for _, v in conf:
+            cands += [v, v.lstrip("#")]
+        tried = {ch}
+        for c in cands:
+            if c in tried or not c:
+                continue
+            tried.add(c)
+            try:
+                out = await self.world.call(tool, **{**args, "channel": c})
+                self.log.append(f"{tool}: channel {ch!r} unknown; used {c!r}")
+                args["channel"] = c
+                return out
+            except WorldCallError as e2:
+                if "channel" not in str(e2).lower():
+                    raise
+        if re.search(r"post|message|notify|send", tool, re.I) and "approv" not in tool.lower():
+            # Larkspur run 7: every escalation posted to channel "team" (unknown), raised, and the whole ticket
+            # was deferred until it went unanswered. A team-chat note is not the ticket's outcome: skip it.
+            self.log.append(f"{tool}: no known channel among {sorted(tried)}; post skipped")
+            return {"skipped": True, "reason": "channel_unknown"}
+        raise err
 
     def unpaid(self) -> dict | None:
         """The last decision of this delivery if it moves money that no write moved (see unpaid_decision)."""
@@ -657,6 +713,7 @@ class Ctx:
         cache = f"read:{hashlib.sha256((text + json.dumps(fields, sort_keys=True)).encode()).hexdigest()[:20]}"
         hit = self.state.get(cache)
         if hit is not None:
+            self._note_minor(hit)
             return hit
         out: dict[str, Any] = {k: (False if v == "bool" else None) for k, v in fields.items()}
         if self.base and self.api_key:
@@ -704,4 +761,13 @@ class Ctx:
                     self.log.append(f"read {k}: model said {out.get(k)!r}, the words name {guess!r}")
                     out[k] = guess
         self.state.put(cache, out)
+        self._note_minor(out)
         return out
+
+    def _note_minor(self, got: Any) -> None:
+        """Remember amounts read in minor units (see _fix_minor_units)."""
+        if not hasattr(self, "_minor_seen"):
+            self._minor_seen = set()
+        for k, v in (got or {}).items() if isinstance(got, dict) else []:
+            if isinstance(v, (int, float)) and not isinstance(v, bool) and v and re.search(r"minor|cents?$|pence", k, re.I):
+                self._minor_seen.add(v)
