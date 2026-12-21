@@ -78,7 +78,11 @@ def run_gate(records: Records, product_id: str, version: str, version_dir: Path,
     checks = Path(suite) if isinstance(suite, Path) or "/" in str(suite) or "\\" in str(suite) else ROOT / "checks" / suite
     suite = str(suite)
     if not checks.exists():
-        result = {"passed": True, "runs": 0, "note": f"no check suite {suite!r}; released without checks"}
+        # A named suite that is not there is a misconfiguration, not a pass: refuse unless explicitly allowed.
+        allow = os.environ.get("HARNESS_ALLOW_UNGATED", "0") == "1"
+        result = {"passed": allow, "runs": 0, "ungated": True,
+                  "note": f"no check suite {suite!r}; " + ("released without checks (HARNESS_ALLOW_UNGATED=1)"
+                                                           if allow else "refused")}
         records._append(f"gate/{product_id}.jsonl", {"ts": utc_now(), "product_id": product_id, "version": version, **result})
         return result
     outs = []
@@ -89,16 +93,19 @@ def run_gate(records: Records, product_id: str, version: str, version_dir: Path,
         os.close(fd)  # Windows: an open handle would block the delete below
         call_log = Path(name)
         p = subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:warnings", "-p", "no:cacheprovider",
-                            "--tb=line", "-rf", str(checks)],
+                            "--tb=line", "-rfE", str(checks)],
                            env={**os.environ, **(extra_env or {}), "PRODUCT_DIR": str(version_dir), "DECIDE_LOG": str(call_log),
                                 "PYTHONPATH": str(ROOT / "src")},
                            cwd=str(ROOT), capture_output=True, text=True, timeout=600)
         tail = (p.stdout or "")[-6000:]
         m_pass = re.search(r"(\d+) passed", tail)
         m_fail = re.search(r"(\d+) failed", tail)
+        # A check that errors (fixture or setup crash) proved nothing: count it as a failure, by name, so a
+        # money check that errors is a money failure and the pass rate counts it.
+        m_err = re.search(r"(\d+) errors?\b", tail)
         outs.append({"run": i + 1, "exit": p.returncode, "passed": int(m_pass.group(1)) if m_pass else 0,
-                     "failed": int(m_fail.group(1)) if m_fail else 0,
-                     "failures": re.findall(r"FAILED (\S+)", tail),
+                     "failed": (int(m_fail.group(1)) if m_fail else 0) + (int(m_err.group(1)) if m_err else 0),
+                     "failures": re.findall(r"(?:FAILED|ERROR) (\S+)", tail),
                      # assertion lines (for the examiner's dispute review only; never sent to the builder)
                      "assertions": [l.strip() for l in tail.splitlines() if "AssertionError" in l or " assert " in l][:40],
                      "citation_only": sorted(_citation_only(tail)),
@@ -116,11 +123,14 @@ def run_gate(records: Records, product_id: str, version: str, version_dir: Path,
         worst = min(o["passed"] / max(1, o["passed"] + o["failed"]) for o in outs)
         q_rules = sorted({r for f in money_fail for r in (money_rules or []) if f.startswith(f"test_{r}_")})
         max_q = int(os.environ.get("HARNESS_MAX_QUARANTINE", "2"))
-        if not money_fail and worst >= min_pass_rate and all(o["passed"] > 0 for o in outs):
+        # pytest exit 1 = some checks failed; anything else (2 interrupted, 3 internal error, 4 usage, 5 no
+        # tests) means the suite did not run as a whole, so its pass count proves nothing.
+        ran = all(o["exit"] in (0, 1) and o["passed"] > 0 for o in outs)
+        if not money_fail and worst >= min_pass_rate and ran:
             result.update({"passed": True, "policy": f"money checks all pass; pass rate {worst:.2f} >= {min_pass_rate}",
                            "known_failures": failing, "citation_only": sorted(cite_only & set(failing))})
         elif (money_fail and len(q_rules) <= max_q and len(q_rules) < len(set(money_rules or []))
-              and worst >= min_pass_rate and all(o["passed"] > 0 for o in outs)):
+              and worst >= min_pass_rate and ran):
             # Gym rehearsal 7: one failing money check (R6) refused the whole app, and the safe fallback sent all
             # six tickets to staff. Instead the app goes live with that rule QUARANTINED: any customer decision
             # citing it is handed to a person by the frame (quarantine.json), everything else is automated.

@@ -861,7 +861,13 @@ class OrderPipeline:
             self.records._append(f"gate/{pid}.jsonl", {"ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
                                                        "product_id": pid, "version": version, "fallback": True, **gate})
         else:
-            gate = {"passed": True, "note": "no suite"}
+            # No checks exist for this version (no model to run the build loop, or a change to a product with no
+            # suite). Say so in the gate record instead of a quiet pass; HARNESS_REQUIRE_GATE=1 refuses it.
+            require = os.environ.get("HARNESS_REQUIRE_GATE", "0") == "1"
+            gate = {"passed": not require, "ungated": True,
+                    "note": "no suite: " + ("refused (HARNESS_REQUIRE_GATE=1)" if require else "released UNGATED")}
+            self.records._append(f"gate/{pid}.jsonl", {"ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                                                       "product_id": pid, "version": version, **gate})
         self.records.stage(product_id=pid, order_id=oid, run_id=run_id, stage="evaluate", harness="examiner",
                            model=None, started=t0, outcome="pass" if gate["passed"] else "fail", commit=commit,
                            notes=json.dumps(gate)[:1000])
