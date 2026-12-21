@@ -60,7 +60,12 @@ For an unknown client the examiner writes the suite at run time into the harness
 suite the gate last used into `checks/<product>/` (Larkspur: `checks/larkspur-pantry/`, earlier versions as `.bak`).
 `gate.py` exports the commit to its own folder and runs the suite in a separate process against it twice, so
 money-moving checks run more than once; a version is released only if both runs pass (for generated apps: every
-money-rule check passes and at least 90% overall, with the rest recorded as known failures). Decisions go to
+money-rule check passes and at least 90% overall, with the rest recorded as known failures). One exception: if
+money checks of at most `HARNESS_MAX_QUARANTINE` (default 2) rules still fail, and not of every money rule, the version
+is released with those rules **quarantined**: any decision citing them, or matching a failing check's inputs, is
+handed to a person instead of moving money (`quarantine.json`, `templates/rule_app/ctx.py` `quarantine_decide`;
+used once, Larkspur run 8's v5, CLAIMS G37). A check that errors counts as a failure, a suite that did not run as a
+whole refuses the release, and a missing suite refuses unless `HARNESS_ALLOW_UNGATED=1` (audit of 2026-12-21). Decisions go to
 `gate/<product>.jsonl`, rule coverage to `gate/coverage-<product>.jsonl`, and a mutation run that plants single bugs
 in `rules.py` records which ones the checks catch (`gate/mutations-<product>.jsonl`). The Halden suite has 29 checks:
 the brief's examples, the change-order examples, boundaries (day 30/31/61, exactly $250, caps, incomplete returns,

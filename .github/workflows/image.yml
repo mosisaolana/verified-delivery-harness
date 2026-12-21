@@ -4,16 +4,25 @@ name: image
 on:
   push:
     branches: [main]
+  pull_request:
   workflow_dispatch:
 jobs:
   build-and-smoke:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Unit tests
+        with:
+          fetch-depth: 0   # scripts/check_claims.py looks up the commits CLAIMS.md cites
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"   # the harness machine's Python
+      - name: Full test suite
         run: |
+          git config --global user.name ci && git config --global user.email ci@example.invalid
           python -m pip install -q -r requirements.txt -r requirements-dev.txt
-          python -m pytest -q -p no:logging tests/test_change_parse.py tests/test_discovery_live.py tests/test_modelcfg.py
+          PYTHONPATH=src python -m pytest -q -p no:logging
+      - name: Every claim cites files, tests and commits that exist
+        run: PYTHONPATH=src python scripts/check_claims.py
       - name: Build image
         run: docker build --platform linux/amd64 -t harness:ci .
       - name: Start and check the front door

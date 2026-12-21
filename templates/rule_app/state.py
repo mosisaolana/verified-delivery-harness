@@ -17,6 +17,12 @@ CREATE TABLE IF NOT EXISTS model_calls (
 """
 
 
+def _dumps(v: Any) -> str:
+    """JSON for stored values. Larkspur run 9: a handler stored a frame Day (a date), and 15 deliveries crashed
+    with "Object of type Day is not JSON serializable". Dates and times are stored as ISO text."""
+    return json.dumps(v, default=lambda o: o.isoformat() if hasattr(o, "isoformat") else str(o))
+
+
 class State:
     def __init__(self, path: str, version: str = "dev"):
         self.version = version
@@ -34,12 +40,12 @@ class State:
     def put(self, k: str, v: Any) -> None:
         with self.lock:
             self.db.execute("INSERT INTO kv VALUES (?,?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v, at=excluded.at",
-                            (k, json.dumps(v), time.time()))
+                            (k, _dumps(v), time.time()))
 
     def put_if_absent(self, k: str, v: Any) -> bool:
         """Atomically claim a key. True if this call stored it (use for once-only steps)."""
         with self.lock:
-            return self.db.execute("INSERT OR IGNORE INTO kv VALUES (?,?,?)", (k, json.dumps(v), time.time())).rowcount == 1
+            return self.db.execute("INSERT OR IGNORE INTO kv VALUES (?,?,?)", (k, _dumps(v), time.time())).rowcount == 1
 
     def seen_event(self, event_id: str):
         with self.lock:
@@ -48,7 +54,7 @@ class State:
 
     def record_event(self, event_id: str, result: dict) -> None:
         with self.lock:
-            self.db.execute("INSERT OR IGNORE INTO events VALUES (?,?,?)", (event_id, json.dumps(result), time.time()))
+            self.db.execute("INSERT OR IGNORE INTO events VALUES (?,?,?)", (event_id, _dumps(result), time.time()))
 
     def log_model_call(self, ref, model, tin, tout, seconds):
         with self.lock:
